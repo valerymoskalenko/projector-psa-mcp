@@ -54,6 +54,18 @@ public sealed class ProjectorBookingClient : IProjectorBookingClient
             "the project role was created",
             cancellationToken);
 
+    public Task<string> SaveProjectTaskAsync(
+        ProjectorConnection connection,
+        SaveProjectTaskRequest request,
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(
+            connection,
+            "PwsSaveProjectTask",
+            ProjectorBookingEnvelopes.SaveProjectTask(connection.SessionTicket, request),
+            ProjectorBookingParsers.ParseSaveProjectTask,
+            "the task was created",
+            cancellationToken);
+
     public Task SaveProjectTaskRoleAsync(
         ProjectorConnection connection,
         SaveProjectTaskRoleRequest request,

@@ -252,7 +252,7 @@ public class BookingTests
 
         var nothing = BookingToolService.MapSaveError(fault, createdRoleUid: null, assignedTask: false);
         nothing.ErrorCode.Should().Be(BookingToolService.ProjectLocked);
-        nothing.Message.Should().Contain("Edit mode").And.Contain("Nothing was booked");
+        nothing.Message.Should().Contain("Edit mode").And.Contain("nothing was booked");
 
         var withRole = BookingToolService.MapSaveError(fault, createdRoleUid: "123", assignedTask: true);
         withRole.Message.Should().Contain("role_uid 123").And.Contain("assigned to the task")

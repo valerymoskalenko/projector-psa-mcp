@@ -44,8 +44,13 @@ public sealed class BookingTools
         "the week keep their amounts. Optional comments are the cell tooltip notes; a note given with extra_days / " +
         "set_days replaces the comments entry for that date. warnings[] lists day-by-day hours planned on a holiday " +
         "or time off. If the person has no role, one named after them is created; if a " +
-        "task is given and the role is not on it, the role is assigned (effort stays 0). Never requests, submits or " +
-        "finalizes. dry_run defaults to true: call, show the weeks (role name, previous and new hours, notes), and save " +
+        "task is given and the role is not on it, the role is assigned (effort stays 0). With create_task = true, task " +
+        "is the name of a new task in the project's task plan (task_type required, optional parent_task; added as the " +
+        "last task at that level, open for time); a task with the same name at that level is reused, never " +
+        "duplicated. Without hours, extra_days, set_days and comments only the task is written (create and/or assign " +
+        "the role), bookings stay as they are. Projector's own permissions decide what the user may change. Never " +
+        "requests, submits or finalizes. dry_run defaults to true: call, show the weeks (role name, previous and new " +
+        "hours, notes) and any new task (name, type, after which task), and save " +
         "with dry_run = false only after the user's explicit confirmation. " +
         ToolOutputSchemas.SaveBookingSchemaHint + " " +
         "WhenNotToUse: Do not use to read bookings; use list_proj_bookings or get_schedule. Do not use for time " +
@@ -57,12 +62,15 @@ public sealed class BookingTools
         [Description("Inclusive end date yyyy-MM-dd")] string end_date,
         [Description("Hours on each week (weekly) or each working day (daily); replaces those weeks. Omit to keep the current hours and only add extra_days / change comments")] double? hours = null,
         [Description("weekly = one total per Sunday–Saturday week; daily = hours on each Mon–Fri in the range")] string scheduling_mode = "weekly",
-        [Description("Optional task WBS, path or name: used to pick the role and to assign the role to the task if missing")] string? task = null,
+        [Description("Optional task WBS, path or name: used to pick the role and to assign the role to the task if missing. With create_task = true: the name of the new task")] string? task = null,
         [Description("Optional role name when the person has more than one role on the project")] string? role_name = null,
         [Description("Optional extra days: hours added on top of the week, with optional comment (tooltip text)")] BookingExtraDay[]? extra_days = null,
         [Description("Optional comments only (date + text). Omit a day to keep its note; empty text clears it")] BookingCommentDay[]? comments = null,
         [Description("Optional days set to exactly hours (0 clears the day), with optional comment; applied after hours and extra_days")] BookingSetDay[]? set_days = null,
         [Description("Default true: check only, nothing is saved. Pass false to save, only after the user's explicit OK (true shows the before/after weeks)")] bool dry_run = true,
+        [Description("true = create task (a name) in the task plan if no task with that name exists at that level, then assign the role")] bool create_task = false,
+        [Description("Task type name for a new task (create_task only), one of the project's task types, e.g. as shown by list_project_roles with include_task_plan")] string? task_type = null,
+        [Description("Optional parent of a new task (create_task only): WBS, path or name of a summary task; omit for a top-level task")] string? parent_task = null,
         CancellationToken cancellationToken = default) =>
         InvokeAsync(ct => _bookings.SaveBookingAsync(
                 ct.ConnectionId,
@@ -78,7 +86,10 @@ public sealed class BookingTools
                 (comments ?? []).Select(c => new BookingCommentInput(c.date, c.text)).ToList(),
                 (set_days ?? []).Select(d => new BookingSetDayInput(d.date, d.hours, d.comment)).ToList(),
                 dry_run,
-                ct.Token),
+                ct.Token,
+                create_task,
+                task_type,
+                parent_task),
             cancellationToken);
 
     private async Task<CallToolResult> InvokeAsync(

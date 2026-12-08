@@ -32,13 +32,15 @@ public sealed class PwsCliRunner
     private static readonly string[] AsmxRunMethods = ["SubmitReportSpec", "SubmitOlapGinsuExport"];
 
     /// <summary>
-    /// Expense writes for probing request shapes against a test draft (sent only with <c>--write</c>, once, never
-    /// retried). No submit, approval or time card method is on the list.
+    /// Writes for probing request shapes against test data (a test draft, a "delete me" task) and for removing that
+    /// test data afterwards (sent only with <c>--write</c>, once, never retried). No submit, approval or time card
+    /// method is on the list.
     /// </summary>
     private static readonly string[] DevWriteMethods =
     [
         "PwsSaveExpenseDocument", "PwsDeleteExpenseDocument", "PwsDeleteDocument",
-        "PwsSaveProjectRole", "PwsSaveProjectTaskRole", "PwsRequestOrBookRoleHours"
+        "PwsSaveProjectRole", "PwsSaveProjectTaskRole", "PwsRequestOrBookRoleHours",
+        "PwsSaveProjectTask", "PwsDeleteProjectTask"
     ];
 
     private readonly LocalOAuthLoginService _login;

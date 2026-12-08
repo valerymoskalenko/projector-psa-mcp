@@ -425,7 +425,10 @@ public static class ToolCatalog
             comments,
             setDays,
             GetBool(args, "dry_run", defaultValue: true),
-            ct);
+            ct,
+            GetBool(args, "create_task"),
+            Text("task_type"),
+            Text("parent_task"));
     }
 
     private static Task<object> GetReportAsync(

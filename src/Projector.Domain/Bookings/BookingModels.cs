@@ -69,6 +69,35 @@ public sealed class SaveProjectRoleResult
     public string? RoleName { get; init; }
 }
 
+/// <summary>A new task in a project's task plan (PwsSaveProjectTask, insert only).</summary>
+public sealed class SaveProjectTaskRequest
+{
+    public required string ProjectCode { get; init; }
+
+    public required string TaskName { get; init; }
+
+    public required string TaskTypeUid { get; init; }
+
+    /// <summary>
+    /// The task's WBS code, e.g. "32" or "4.3": the next code at that level when it is known, as in Projector's own
+    /// examples; null = left to Projector. Right after the save Projector shows no WBS code and no planned dates; its
+    /// background plan recalculation fills both a few minutes later (seen 2026-12-08).
+    /// </summary>
+    public string? FullWbsCode { get; init; }
+
+    /// <summary>yyyy-MM-dd for planned start and end (duration 0): the plan start date, as on existing tasks without
+    /// predecessors.</summary>
+    public string? PlannedDate { get; init; }
+
+    /// <summary>Null = top-level task.</summary>
+    public string? ParentTaskUid { get; init; }
+
+    /// <summary>The last task under the same parent, so the new task goes to the end; null = first.</summary>
+    public string? PreviousSiblingTaskUid { get; init; }
+
+    public bool OpenForTime { get; init; } = true;
+}
+
 public sealed class SaveProjectTaskRoleRequest
 {
     public required string RoleUid { get; init; }

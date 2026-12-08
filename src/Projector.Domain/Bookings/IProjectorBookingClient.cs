@@ -22,6 +22,15 @@ public interface IProjectorBookingClient
         SaveProjectRoleRequest request,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Creates one task in the project's task plan and returns its ProjectTaskUid. Sent once, never retried; never
+    /// steals a lock (a locked project fails with EntityAlreadyLocked).
+    /// </summary>
+    Task<string> SaveProjectTaskAsync(
+        ProjectorConnection connection,
+        SaveProjectTaskRequest request,
+        CancellationToken cancellationToken = default);
+
     /// <summary>Assigns a role to a task (effort left at 0 unless set). Sent once, never retried.</summary>
     Task SaveProjectTaskRoleAsync(
         ProjectorConnection connection,

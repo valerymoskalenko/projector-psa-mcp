@@ -1,7 +1,7 @@
 {
   "server": {
     "name": "Projector PSA MCP Server",
-    "version": "0.15.3"
+    "version": "0.15.4"
   },
   "defaultRequestedScopes": "allowFullPermissions",
   "annotationsDefaults": {
@@ -1020,7 +1020,7 @@
         "idempotentHint": true,
         "openWorldHint": true
       },
-      "description": "Books one person on a project role for a date range (Resource Scheduling grid): hours land on the role, not on the task plan. Weeks run Sunday–Saturday. With hours, each week in the range is replaced: hours is the amount on each week (weekly; a week that runs past end_date is skipped) or on each working day Mon–Fri (daily). Without hours, the current amounts stay and only the weeks of extra_days / comments are written. extra_days add hours (and an optional comment) on dates inside start_date..end_date, on top of the week; those weeks are saved as daily amounts (the week's hours spread Mon–Fri, then the extras added); a date outside the written weeks is refused. To add hours to an existing booking, omit hours. set_days sets a day to exactly that many hours (0 clears it), after hours and extra_days; the other days keep their amounts. Optional comments are the cell tooltip notes; a note given with extra_days / set_days replaces the comments entry for that date. warnings[] lists day-by-day hours planned on a holiday or time off. If the person has no role, one named after them is created; if a task is given and the role is not on it, the role is assigned (effort stays 0). Never requests, submits or finalizes. One save per project at a time (a second waits); a project open in Edit mode in Projector gives project_locked. dry_run defaults to true: show the weeks and save with dry_run = false only after the user's explicit confirmation.",
+      "description": "Books one person on a project role for a date range (Resource Scheduling grid): hours land on the role, not on the task plan. Weeks run Sunday–Saturday. With hours, each week in the range is replaced: hours is the amount on each week (weekly; a week that runs past end_date is skipped) or on each working day Mon–Fri (daily). Without hours, the current amounts stay and only the weeks of extra_days / comments are written. extra_days add hours (and an optional comment) on dates inside start_date..end_date, on top of the week; those weeks are saved as daily amounts (the week's hours spread Mon–Fri, then the extras added); a date outside the written weeks is refused. To add hours to an existing booking, omit hours. set_days sets a day to exactly that many hours (0 clears it), after hours and extra_days; the other days keep their amounts. Optional comments are the cell tooltip notes; a note given with extra_days / set_days replaces the comments entry for that date. warnings[] lists day-by-day hours planned on a holiday or time off. If the person has no role, one named after them is created; if a task is given and the role is not on it, the role is assigned (effort stays 0). With create_task = true, task is the name of a new task in the project's task plan (task_type required, optional parent_task; added as the last task at that level, open for time); a task with the same name at that level is reused, never duplicated. Without hours, extra_days, set_days and comments only the task is written (create and/or assign the role), bookings stay as they are. Projector's own permissions decide what the user may change. Never requests, submits or finalizes. One save per project at a time (a second waits); a project open in Edit mode in Projector gives project_locked. dry_run defaults to true: show the weeks and any new task (name, type, after which task) and save with dry_run = false only after the user's explicit confirmation.",
       "whenNotToUse": "Do not use to read bookings; use list_proj_bookings or get_schedule. Do not use for time cards; use save_timecard.",
       "inputSchema": {
         "type": "object",
@@ -1061,7 +1061,7 @@
           },
           "task": {
             "type": "string",
-            "description": "Optional task WBS, path or name"
+            "description": "Optional task WBS, path or name. With create_task = true: the name of the new task"
           },
           "role_name": {
             "type": "string"
@@ -1139,6 +1139,19 @@
             "type": "boolean",
             "default": true,
             "description": "Default true: check only, nothing is saved. Pass false to save, only after the user's explicit OK (true shows the before/after weeks)"
+          },
+          "create_task": {
+            "type": "boolean",
+            "default": false,
+            "description": "true = create task (a name) in the task plan if no task with that name exists at that level, then assign the role"
+          },
+          "task_type": {
+            "type": "string",
+            "description": "Task type name for a new task (create_task only), one of the project's task types"
+          },
+          "parent_task": {
+            "type": "string",
+            "description": "Optional parent of a new task (create_task only): WBS, path or name of a summary task; omit for a top-level task"
           }
         }
       }

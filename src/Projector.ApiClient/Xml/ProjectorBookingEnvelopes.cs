@@ -42,6 +42,48 @@ public static class ProjectorBookingEnvelopes
             new XElement(Sch + "NameRoleFlag", "false"));
     }
 
+    /// <summary>
+    /// PwsSaveProjectTask, insert only (no ProjectTaskUid). Detail elements in PwsProjectTaskDetail order
+    /// (CompletedFlag … TaskName, then InheritPurchaseOrderNumberFlag); WCF skips misplaced elements silently.
+    /// FullWbsCode (when known) and planned dates are sent as in Projector's examples; Projector shows them only
+    /// after its background plan recalculation, a few minutes later. Never sends LocksToSteal.
+    /// </summary>
+    public static XElement SaveProjectTask(string ticket, SaveProjectTaskRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.ProjectCode);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TaskName);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.TaskTypeUid);
+
+        var plannedDate = string.IsNullOrWhiteSpace(request.PlannedDate)
+            ? null
+            : ProjectorDateHelpers.ToSoapDate(request.PlannedDate);
+        var detail = new XElement(Sch + "ProjectTask",
+            new XElement(Com + "CompletedFlag", "false"),
+            string.IsNullOrWhiteSpace(request.FullWbsCode)
+                ? null
+                : new XElement(Com + "FullWbsCode", request.FullWbsCode.Trim()),
+            new XElement(Com + "OpenForTimeFlag", request.OpenForTime ? "true" : "false"),
+            string.IsNullOrWhiteSpace(request.ParentTaskUid)
+                ? null
+                : new XElement(Com + "ParentTaskIdentity",
+                    new XElement(Com + "ProjectTaskUid", request.ParentTaskUid.Trim())),
+            plannedDate is null ? null : new XElement(Com + "PlannedEndDateTime", plannedDate),
+            plannedDate is null ? null : new XElement(Com + "PlannedStartDateTime", plannedDate),
+            string.IsNullOrWhiteSpace(request.PreviousSiblingTaskUid)
+                ? null
+                : new XElement(Com + "PreviousSiblingTaskIdentity",
+                    new XElement(Com + "ProjectTaskUid", request.PreviousSiblingTaskUid.Trim())),
+            new XElement(Com + "ProjectTaskTypeIdentity",
+                new XElement(Com + "ProjectTaskTypeUid", request.TaskTypeUid.Trim())),
+            new XElement(Com + "TaskName", request.TaskName.Trim()),
+            new XElement(Com + "InheritPurchaseOrderNumberFlag", "true"));
+
+        return Body("PwsSaveProjectTask", ticket,
+            new XElement(Sch + "ProjectIdentity", new XElement(Com + "ProjectCode", request.ProjectCode.Trim())),
+            detail);
+    }
+
     public static XElement SaveProjectTaskRole(string ticket, SaveProjectTaskRoleRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

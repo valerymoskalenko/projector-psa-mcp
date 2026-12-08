@@ -250,6 +250,14 @@ public class FixtureParserTests
         summary.Roles.Should().BeEmpty();
 
         plan.Tasks.Single(t => t.WbsCode == "2.10").PredecessorTaskUids.Should().Equal("2400000000000000003");
+
+        // Task types with uid and inactive flag (create_task resolves the name to the uid), sibling order.
+        plan.TaskTypes.Select(t => (t.TaskTypeName, t.TaskTypeUid, t.Inactive)).Should().Equal(
+            ("Invoice Automation", "2300000000000000001", false),
+            ("Old Support", "2300000000000000002", true));
+        journal.TaskTypeUid.Should().Be("2300000000000000001");
+        plan.Tasks.Single(t => t.WbsCode == "2.10").PreviousSiblingTaskUid.Should().Be("2400000000000000003");
+        journal.PreviousSiblingTaskUid.Should().BeNull();
     }
 
     [Fact]

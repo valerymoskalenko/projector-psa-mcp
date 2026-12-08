@@ -18,6 +18,19 @@ public sealed class ProjectTaskPlan
     public int MinutesPerDay { get; init; } = 480;
 
     public IReadOnlyList<ProjectPlanTask> Tasks { get; init; } = [];
+
+    /// <summary>The project's own task types (Task Planning type list), active and inactive.</summary>
+    public IReadOnlyList<ProjectPlanTaskType> TaskTypes { get; init; } = [];
+}
+
+/// <summary>One task type of a project: the name shown in the task plan and its uid for a save.</summary>
+public sealed class ProjectPlanTaskType
+{
+    public string? TaskTypeUid { get; init; }
+
+    public string? TaskTypeName { get; init; }
+
+    public bool Inactive { get; init; }
 }
 
 public sealed class ProjectPlanTask
@@ -31,6 +44,11 @@ public sealed class ProjectPlanTask
     public string? TaskName { get; init; }
 
     public string? TaskTypeName { get; init; }
+
+    public string? TaskTypeUid { get; init; }
+
+    /// <summary>The task right above this one under the same parent (Projector's order of siblings).</summary>
+    public string? PreviousSiblingTaskUid { get; init; }
 
     public int? DurationMinutes { get; init; }
 

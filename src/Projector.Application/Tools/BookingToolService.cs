@@ -78,7 +78,10 @@ public sealed class BookingToolService
         IReadOnlyList<BookingCommentInput>? comments,
         IReadOnlyList<BookingSetDayInput>? setDays,
         bool dryRun,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool createTask = false,
+        string? taskType = null,
+        string? parentTask = null)
     {
         var audit = new SaveAudit
         {
@@ -88,6 +91,7 @@ public sealed class BookingToolService
             SetDays = setDays?.Count ?? 0,
             Comments = comments?.Count ?? 0
         };
+        var taskOptions = new TaskOptions(createTask, taskType, parentTask);
         try
         {
             if (string.IsNullOrWhiteSpace(resource))
@@ -100,11 +104,23 @@ public sealed class BookingToolService
                 return audit.Done(Refused("project_code is required."));
             }
 
+            if (createTask && string.IsNullOrWhiteSpace(task))
+            {
+                return audit.Done(Refused("create_task needs task = the name of the new task."));
+            }
+
+            if (!createTask && (!string.IsNullOrWhiteSpace(taskType) || !string.IsNullOrWhiteSpace(parentTask)))
+            {
+                return audit.Done(Refused(
+                    "task_type and parent_task are used only with create_task = true. To book on an existing task, " +
+                    "pass only task."));
+            }
+
             if (dryRun)
             {
                 return audit.Done(await SaveBookingCoreAsync(
                     connectionId, resource, projectCode.Trim(), startDate, endDate, hours, schedulingMode, task,
-                    roleName, extraDays, comments, setDays, dryRun, audit, ct));
+                    roleName, extraDays, comments, setDays, dryRun, audit, taskOptions, ct));
             }
 
             // One save per project at a time: from reading the roles to the read-back.
@@ -121,7 +137,7 @@ public sealed class BookingToolService
 
             return audit.Done(await SaveBookingCoreAsync(
                 connectionId, resource, projectCode.Trim(), startDate, endDate, hours, schedulingMode, task,
-                roleName, extraDays, comments, setDays, dryRun, audit, ct));
+                roleName, extraDays, comments, setDays, dryRun, audit, taskOptions, ct));
         }
         catch (Exception ex)
         {
@@ -149,6 +165,7 @@ public sealed class BookingToolService
         IReadOnlyList<BookingSetDayInput>? setDays,
         bool dryRun,
         SaveAudit audit,
+        TaskOptions taskOptions,
         CancellationToken ct)
     {
         var connection = await RequireAsync(connectionId, ct);
@@ -160,9 +177,25 @@ public sealed class BookingToolService
             : await WithRefreshAsync(connection, c => _soap.GetProjectTaskPlanAsync(c, code, ct), ct);
 
         ProjectPlanTask? matchedTask = null;
-        if (!string.IsNullOrWhiteSpace(task))
+        NewTaskPlan? newTask = null;
+        if (taskOptions.Create)
+        {
+            var (existing, planned, error, details) = PlanNewTask(plan, code, task!.Trim(), taskOptions);
+            if (error is not null)
+            {
+                return Refused(error, details);
+            }
+
+            matchedTask = existing;
+            newTask = planned;
+        }
+        else if (!string.IsNullOrWhiteSpace(task))
         {
             matchedTask = FindTask(plan, task.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(task) && newTask is null)
+        {
             if (matchedTask is null)
             {
                 var closest = ClosestTasks(plan, task.Trim());
@@ -209,10 +242,25 @@ public sealed class BookingToolService
             && matchedTask.Roles.All(r => !string.Equals(r.RoleUid, role.RoleUid, StringComparison.Ordinal))
             && !willCreateRole;
 
-        // When creating a role, assign to the task after create.
-        if (willCreateRole && matchedTask is not null)
+        // When creating a role or a task, assign the role to the task after create.
+        if ((willCreateRole && matchedTask is not null) || newTask is not null)
         {
             willAssignTask = true;
+        }
+
+        // No hours, extra days, set days or comments: only the task part (create and/or assign) is written. The
+        // planner, the schedule read, the day-off check and the hours call are skipped.
+        var hoursGiven = hours is not null
+            || (extraDays?.Count ?? 0) > 0
+            || (setDays?.Count ?? 0) > 0
+            || (comments?.Count ?? 0) > 0;
+        var taskOnly = !hoursGiven && willAssignTask;
+        if (!hoursGiven && !willAssignTask && matchedTask is not null && role?.RoleUid is not null)
+        {
+            return Refused(
+                $"Nothing to change: task '{TaskLabel(matchedTask)}' exists and the role '{role.RoleName}' is " +
+                "already on it. To book hours, give hours, extra_days, set_days or comments.",
+                new { project_code = code, task = TaskLabel(matchedTask), role_name = role.RoleName });
         }
 
         // Projector returns weeks from the first Sunday on or after the requested start, so read from the Sunday of
@@ -220,7 +268,7 @@ public sealed class BookingToolService
         var readFrom = SundayOf(startDate);
         var weekCount = Math.Max(1, ProjectorDateHelpers.GetMinimumWeekCountForWindow(readFrom, endDate) + 1);
         IReadOnlyList<RoleScheduleState> schedules = [];
-        if (!willCreateRole && role?.RoleUid is not null)
+        if (!taskOnly && !willCreateRole && role?.RoleUid is not null)
         {
             schedules = await WithRefreshAsync(
                 connection,
@@ -233,15 +281,17 @@ public sealed class BookingToolService
         var currentByWeek = (currentRole?.Weeks ?? [])
             .ToDictionary(w => w.WeekStart!, w => w, StringComparer.Ordinal);
 
-        var planResult = BookingPlanner.Plan(
-            startDate,
-            endDate,
-            schedulingMode,
-            hours,
-            (extraDays ?? []).Select(e => new BookingPlanner.ExtraDay(e.Date, e.Hours, e.Comment)).ToList(),
-            (comments ?? []).Select(c => new BookingPlanner.CommentDay(c.Date, c.Text)).ToList(),
-            currentByWeek,
-            (setDays ?? []).Select(d => new BookingPlanner.SetDay(d.Date, d.Hours, d.Comment)).ToList());
+        var planResult = taskOnly
+            ? new BookingPlanner.PlanResult([], [], [])
+            : BookingPlanner.Plan(
+                startDate,
+                endDate,
+                schedulingMode,
+                hours,
+                (extraDays ?? []).Select(e => new BookingPlanner.ExtraDay(e.Date, e.Hours, e.Comment)).ToList(),
+                (comments ?? []).Select(c => new BookingPlanner.CommentDay(c.Date, c.Text)).ToList(),
+                currentByWeek,
+                (setDays ?? []).Select(d => new BookingPlanner.SetDay(d.Date, d.Hours, d.Comment)).ToList());
 
         if (planResult.Errors.Count > 0)
         {
@@ -291,30 +341,45 @@ public sealed class BookingToolService
                 role_name = role?.RoleName ?? person.DisplayName,
                 create = willCreateRole
             },
-            ["task"] = matchedTask is null
-                ? null
-                : new
-                {
-                    task_uid = matchedTask.TaskUid,
-                    task_name = matchedTask.TaskName,
-                    wbs_code = matchedTask.WbsCode,
-                    task_path = TaskLabel(matchedTask),
-                    assign = willAssignTask
-                },
+            ["task"] = newTask is not null
+                ? NewTaskView(newTask, taskUid: null)
+                : matchedTask is null
+                    ? null
+                    : new Dictionary<string, object?>
+                    {
+                        ["task_uid"] = matchedTask.TaskUid,
+                        ["task_name"] = matchedTask.TaskName,
+                        ["wbs_code"] = matchedTask.WbsCode,
+                        ["task_path"] = TaskLabel(matchedTask),
+                        ["task_type"] = matchedTask.TaskTypeName,
+                        ["create"] = false,
+                        ["exists"] = taskOptions.Create ? true : null,
+                        ["assign"] = willAssignTask
+                    },
             ["start_date"] = startDate,
             ["end_date"] = endDate,
             ["scheduling_mode"] = schedulingMode.Trim().ToLowerInvariant(),
             ["hours_per_period"] = hours,
-            ["hours_mode"] = hours is null ? "keep_current_add_extras" : "replace",
+            ["hours_mode"] = taskOnly ? "none_task_only" : hours is null ? "keep_current_add_extras" : "replace",
             ["weeks"] = weeksView,
             ["skipped_weeks"] = planResult.SkippedWeeks,
             ["written"] = false,
-            ["note"] =
-                "Hours are booked on the role (Resource Scheduling grid), not on the task plan. " +
-                "Task-plan effort is not changed."
+            ["note"] = taskOnly
+                ? "Only the task is written (no hours, extra_days, set_days or comments were given): " +
+                  (newTask is not null ? "the task is created and the role is assigned to it. " : "the role is assigned to the task. ") +
+                  "Bookings are not changed; start_date and end_date are not used."
+                : "Hours are booked on the role (Resource Scheduling grid), not on the task plan. " +
+                  "Task-plan effort is not changed."
         };
 
-        var (warnings, warningsNote) = await DayOffWarningsAsync(connection, person, planResult.Weeks, ct);
+        if (newTask?.SimilarTasks.Count > 0)
+        {
+            preview["similar_tasks"] = newTask.SimilarTasks;
+        }
+
+        var (warnings, warningsNote) = taskOnly
+            ? ([], null)
+            : await DayOffWarningsAsync(connection, person, planResult.Weeks, ct);
         if (warnings.Count > 0)
         {
             preview["warnings"] = warnings;
@@ -331,19 +396,54 @@ public sealed class BookingToolService
         audit.NewMinutes = planResult.Weeks.Sum(w => w.NewMinutes);
         audit.CreateRole = willCreateRole;
         audit.AssignTask = willAssignTask;
+        audit.CreateTask = newTask is not null;
+        audit.TaskOnly = taskOnly;
 
         if (dryRun)
         {
             preview["note"] =
-                "Dry run: nothing was saved. Show the user the weeks (previous and new hours, notes); to save, call " +
-                "again with the same arguments and dry_run = false after the user's explicit OK. " + preview["note"];
+                (taskOnly
+                    ? "Dry run: nothing was saved. Show the user the task (name, type, position) and the role; "
+                    : "Dry run: nothing was saved. Show the user the weeks (previous and new hours, notes); ") +
+                "to save, call again with the same arguments and dry_run = false after the user's explicit OK. " +
+                preview["note"];
             return preview;
         }
 
         string? createdRoleUid = null;
+        string? createdTaskUid = null;
         var assignedTask = false;
         try
         {
+            if (newTask is not null)
+            {
+                createdTaskUid = await WithRefreshAsync(
+                    connection,
+                    c => _bookings.SaveProjectTaskAsync(c, new SaveProjectTaskRequest
+                    {
+                        ProjectCode = code,
+                        TaskName = newTask.TaskName,
+                        TaskTypeUid = newTask.TaskTypeUid,
+                        FullWbsCode = newTask.WbsCode,
+                        PlannedDate = newTask.PlannedDate,
+                        ParentTaskUid = newTask.ParentTaskUid,
+                        PreviousSiblingTaskUid = newTask.PreviousSiblingTaskUid,
+                        OpenForTime = true
+                    }, ct),
+                    ct);
+                matchedTask = new ProjectPlanTask
+                {
+                    TaskUid = createdTaskUid,
+                    TaskName = newTask.TaskName,
+                    WbsCode = newTask.WbsCode,
+                    ParentTaskUid = newTask.ParentTaskUid,
+                    TaskTypeUid = newTask.TaskTypeUid,
+                    TaskTypeName = newTask.TaskTypeName,
+                    OpenForTime = true
+                };
+                preview["task"] = NewTaskView(newTask, createdTaskUid);
+            }
+
             if (willCreateRole)
             {
                 var created = await WithRefreshAsync(
@@ -391,72 +491,388 @@ public sealed class BookingToolService
                 assignedTask = true;
             }
 
-            var hoursBuckets = planResult.Weeks.Select(w => new RoleHoursBucket
+            if (!taskOnly)
             {
-                WeekStart = w.WeekStart,
-                SchedulingMode = w.SchedulingMode,
-                WeeklyMinutes = w.WeeklyMinutes,
-                DailyMinutes = w.DailyMinutes,
-                Notes = null
-            }).ToList();
-
-            var notesBuckets = planResult.Weeks
-                .Where(w => w.NotesChanged && w.Notes is not null)
-                .Select(w => new RoleHoursBucket
+                var hoursBuckets = planResult.Weeks.Select(w => new RoleHoursBucket
                 {
                     WeekStart = w.WeekStart,
                     SchedulingMode = w.SchedulingMode,
-                    Notes = w.Notes
+                    WeeklyMinutes = w.WeeklyMinutes,
+                    DailyMinutes = w.DailyMinutes,
+                    Notes = null
                 }).ToList();
 
-            await WithRefreshAsync(connection, async c =>
-            {
-                await _bookings.BookRoleHoursAsync(c, new BookRoleHoursRequest
+                var notesBuckets = planResult.Weeks
+                    .Where(w => w.NotesChanged && w.Notes is not null)
+                    .Select(w => new RoleHoursBucket
+                    {
+                        WeekStart = w.WeekStart,
+                        SchedulingMode = w.SchedulingMode,
+                        Notes = w.Notes
+                    }).ToList();
+
+                await WithRefreshAsync(connection, async c =>
                 {
-                    RoleUid = role!.RoleUid!,
-                    HoursBuckets = hoursBuckets,
-                    NotesBuckets = notesBuckets
+                    await _bookings.BookRoleHoursAsync(c, new BookRoleHoursRequest
+                    {
+                        RoleUid = role!.RoleUid!,
+                        HoursBuckets = hoursBuckets,
+                        NotesBuckets = notesBuckets
+                    }, ct);
+                    return true;
                 }, ct);
-                return true;
-            }, ct);
+            }
         }
         catch (ProjectorApiException ex)
         {
-            throw MapSaveError(ex, createdRoleUid, assignedTask);
+            throw MapSaveError(ex, createdRoleUid, assignedTask, createdTaskUid);
         }
-
-        // Read back.
-        var after = await WithRefreshAsync(
-            connection,
-            c => _bookings.GetRoleSchedulesAsync(c, code, readFrom, weekCount, ct),
-            ct);
-        var afterRole = after.FirstOrDefault(s => string.Equals(s.RoleUid, role!.RoleUid, StringComparison.Ordinal));
-        var readBack = planResult.Weeks.Select(w =>
-        {
-            var week = afterRole?.Weeks.FirstOrDefault(x => x.WeekStart == w.WeekStart);
-            var actual = week?.WeeklyMinutes ?? week?.DailyMinutes.Sum() ?? 0;
-            return new
-            {
-                week_start = w.WeekStart,
-                expected_hours = RoundHours(w.NewMinutes),
-                actual_hours = RoundHours(actual),
-                matches = actual == w.NewMinutes
-            };
-        }).ToList();
 
         preview["action"] = "saved";
         preview["written"] = true;
-        preview["read_back"] = readBack;
-        audit.ReadBackMatches = readBack.All(r => r.matches);
         preview["submitted"] = false;
         preview["finalized"] = false;
-        if (readBack.Any(r => !r.matches))
+        var allMatch = true;
+
+        // Read back the task plan when a task was created or a role assigned: every field that was sent.
+        if (willAssignTask && matchedTask?.TaskUid is not null)
         {
-            preview["warning"] =
-                "Some weeks did not match the expected hours after save. Check list_proj_bookings.";
+            var taskReadBack = await ReadBackTaskAsync(connection, code, matchedTask, newTask, role?.RoleUid, ct);
+            preview["task_read_back"] = taskReadBack.View;
+            allMatch &= taskReadBack.Matches;
+            if (!taskReadBack.Matches)
+            {
+                preview["task_warning"] =
+                    "The task plan after the save does not match what was sent (see task_read_back). Check " +
+                    "list_project_roles with include_task_plan.";
+            }
         }
 
+        if (!taskOnly)
+        {
+            var after = await WithRefreshAsync(
+                connection,
+                c => _bookings.GetRoleSchedulesAsync(c, code, readFrom, weekCount, ct),
+                ct);
+            var afterRole = after.FirstOrDefault(s => string.Equals(s.RoleUid, role!.RoleUid, StringComparison.Ordinal));
+            var readBack = planResult.Weeks.Select(w =>
+            {
+                var week = afterRole?.Weeks.FirstOrDefault(x => x.WeekStart == w.WeekStart);
+                var actual = week?.WeeklyMinutes ?? week?.DailyMinutes.Sum() ?? 0;
+                return new
+                {
+                    week_start = w.WeekStart,
+                    expected_hours = RoundHours(w.NewMinutes),
+                    actual_hours = RoundHours(actual),
+                    matches = actual == w.NewMinutes
+                };
+            }).ToList();
+
+            preview["read_back"] = readBack;
+            allMatch &= readBack.All(r => r.matches);
+            if (readBack.Any(r => !r.matches))
+            {
+                preview["warning"] =
+                    "Some weeks did not match the expected hours after save. Check list_proj_bookings.";
+            }
+        }
+
+        audit.ReadBackMatches = allMatch;
         return preview;
+    }
+
+    /// <summary>Options for a task created by save_booking (create_task = true).</summary>
+    internal sealed record TaskOptions(bool Create, string? TaskType, string? ParentTask);
+
+    /// <summary>What a create_task save will write: name, type, position.</summary>
+    internal sealed record NewTaskPlan(
+        string TaskName,
+        string TaskTypeUid,
+        string TaskTypeName,
+        string? ParentTaskUid,
+        string? ParentLabel,
+        string? PreviousSiblingTaskUid,
+        string? PreviousSiblingLabel,
+        IReadOnlyList<string> SimilarTasks,
+        string? WbsCode,
+        string? PlannedDate);
+
+    private static Dictionary<string, object?> NewTaskView(NewTaskPlan task, string? taskUid) => new()
+    {
+        ["task_uid"] = taskUid,
+        ["wbs_code"] = task.WbsCode,
+        ["task_name"] = task.TaskName,
+        ["task_type"] = task.TaskTypeName,
+        ["parent_task"] = task.ParentLabel,
+        ["after_task"] = task.PreviousSiblingLabel,
+        ["open_for_time"] = true,
+        ["create"] = true,
+        ["created"] = taskUid is not null,
+        ["assign"] = true
+    };
+
+    /// <summary>
+    /// create_task: reuse a task with the same name (same words, any case or punctuation) under the same parent, or
+    /// plan a new one. Never uses the loose matching of <see cref="FindTask"/>, so a similar name never redirects the
+    /// booking to another task. The type must be one of the project's active task types.
+    /// </summary>
+    internal static (ProjectPlanTask? Existing, NewTaskPlan? New, string? Error, object? Details) PlanNewTask(
+        ProjectTaskPlan? plan, string code, string taskName, TaskOptions options)
+    {
+        if (plan is null)
+        {
+            return (null, null, $"The task plan of {code} could not be read.", null);
+        }
+
+        if (taskName.Length > 255)
+        {
+            return (null, null, "The task name is longer than 255 characters.", null);
+        }
+
+        ProjectPlanTask? parent = null;
+        if (!string.IsNullOrWhiteSpace(options.ParentTask))
+        {
+            parent = FindTask(plan, options.ParentTask.Trim());
+            if (parent is null)
+            {
+                var closest = ClosestTasks(plan, options.ParentTask.Trim());
+                return (null, null,
+                    $"Parent task '{options.ParentTask.Trim()}' was not found on {code}." +
+                    (closest.Count > 0 ? $" Closest: {string.Join("; ", closest)}." : string.Empty),
+                    new { project_code = code, parent_task = options.ParentTask, closest_tasks = closest });
+            }
+
+            var parentIsLeaf = !plan.Tasks.Any(t => string.Equals(t.ParentTaskUid, parent.TaskUid, StringComparison.Ordinal));
+            if (parentIsLeaf && parent.Roles.Count > 0)
+            {
+                return (null, null,
+                    $"Parent task '{TaskLabel(parent)}' has roles assigned; a child task would turn it into a summary " +
+                    "task. Pick a summary task as parent, or create the task at the top level.",
+                    new { project_code = code, parent_task = TaskLabel(parent) });
+            }
+        }
+
+        var parentUid = parent?.TaskUid;
+        var siblings = plan.Tasks
+            .Where(t => string.Equals(t.ParentTaskUid, parentUid, StringComparison.Ordinal))
+            .ToList();
+        var normalized = NormalizeTaskText(taskName);
+        var sameName = siblings.Where(t => NormalizeTaskText(t.TaskName) == normalized).ToList();
+        if (sameName.Count == 1)
+        {
+            // Already there (also after a retry): book on it, never create a second one.
+            return (sameName[0], null, null, null);
+        }
+
+        if (sameName.Count > 1)
+        {
+            return (null, null,
+                $"Several tasks are named '{taskName}' at this level. Pass the WBS code of one of them without create_task.",
+                new { project_code = code, tasks = sameName.Select(TaskLabel).ToList() });
+        }
+
+        var activeTypes = plan.TaskTypes.Where(t => !t.Inactive && !string.IsNullOrWhiteSpace(t.TaskTypeUid)).ToList();
+        var typeNames = activeTypes.Select(t => t.TaskTypeName).ToList();
+        if (string.IsNullOrWhiteSpace(options.TaskType))
+        {
+            return (null, null,
+                $"task_type is required to create a task. Task types of {code}: {string.Join("; ", typeNames)}.",
+                new { project_code = code, task_types = typeNames });
+        }
+
+        var typeMatches = activeTypes
+            .Where(t => string.Equals(t.TaskTypeName?.Trim(), options.TaskType.Trim(), StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        if (typeMatches.Count == 0)
+        {
+            typeMatches = activeTypes
+                .Where(t => NormalizeTaskText(t.TaskTypeName) == NormalizeTaskText(options.TaskType))
+                .ToList();
+        }
+
+        if (typeMatches.Count != 1)
+        {
+            var inactive = plan.TaskTypes.Any(t => t.Inactive
+                && string.Equals(t.TaskTypeName?.Trim(), options.TaskType.Trim(), StringComparison.OrdinalIgnoreCase));
+            return (null, null,
+                $"Task type '{options.TaskType.Trim()}' is " + (inactive ? "inactive" : "not a task type") +
+                $" of {code}. Task types: {string.Join("; ", typeNames)}.",
+                new { project_code = code, task_type = options.TaskType, task_types = typeNames });
+        }
+
+        var last = LastSibling(siblings);
+        return (null, new NewTaskPlan(
+            taskName,
+            typeMatches[0].TaskTypeUid!,
+            typeMatches[0].TaskTypeName!,
+            parentUid,
+            parent is null ? null : TaskLabel(parent),
+            last?.TaskUid,
+            last is null ? null : TaskLabel(last),
+            SimilarTasks(plan, taskName),
+            parent is not null && string.IsNullOrWhiteSpace(parent.WbsCode) ? null : NextWbsCode(parent?.WbsCode, siblings),
+            plan.PlanStartDate), null, null);
+    }
+
+    /// <summary>
+    /// The WBS code after the highest one at that level: top level "31" → "32", under "4" with "4.1", "4.2" → "4.3",
+    /// first child of "4" → "4.1".
+    /// </summary>
+    internal static string NextWbsCode(string? parentWbs, IReadOnlyList<ProjectPlanTask> siblings)
+    {
+        var prefix = string.IsNullOrWhiteSpace(parentWbs) ? string.Empty : parentWbs.Trim() + ".";
+        var highest = siblings
+            .Select(s => s.WbsCode?.Trim() ?? string.Empty)
+            .Select(w => w.Contains('.', StringComparison.Ordinal) ? w[(w.LastIndexOf('.') + 1)..] : w)
+            .Select(last => int.TryParse(last, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : 0)
+            .DefaultIfEmpty(0)
+            .Max();
+        return prefix + (highest + 1).ToString(CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// Existing tasks that share at least half of the new name's words (3 letters or more), up to three, so the user
+    /// can check for a near duplicate before a create. Stricter than <see cref="ClosestTasks"/>.
+    /// </summary>
+    internal static IReadOnlyList<string> SimilarTasks(ProjectTaskPlan plan, string taskName)
+    {
+        var words = taskName.ToLowerInvariant()
+            .Split([' ', ':', '-', '/', '.', ',', '(', ')', '&'], StringSplitOptions.RemoveEmptyEntries)
+            .Select(NormalizeTaskText)
+            .Where(w => w.Length >= 3)
+            .Distinct()
+            .ToList();
+        if (words.Count == 0)
+        {
+            return [];
+        }
+
+        var needed = (words.Count + 1) / 2;
+        return plan.Tasks
+            .Where(t => !string.IsNullOrWhiteSpace(t.TaskName))
+            .Select(t =>
+            {
+                var taskWords = t.TaskName!.ToLowerInvariant()
+                    .Split([' ', ':', '-', '/', '.', ',', '(', ')', '&'], StringSplitOptions.RemoveEmptyEntries)
+                    .Select(NormalizeTaskText)
+                    .ToHashSet();
+                return (Task: t, Score: words.Count(taskWords.Contains));
+            })
+            .Where(x => x.Score >= needed)
+            .OrderByDescending(x => x.Score)
+            .ThenBy(x => x.Task.WbsCode is null ? string.Empty : WbsSortKey(x.Task.WbsCode), StringComparer.Ordinal)
+            .Take(3)
+            .Select(x => TaskLabel(x.Task))
+            .ToList();
+    }
+
+    /// <summary>
+    /// The last task of a sibling list: the one no other sibling names as its previous sibling; if the chain is not
+    /// readable, the highest WBS code.
+    /// </summary>
+    internal static ProjectPlanTask? LastSibling(IReadOnlyList<ProjectPlanTask> siblings)
+    {
+        if (siblings.Count == 0)
+        {
+            return null;
+        }
+
+        var referenced = siblings
+            .Select(s => s.PreviousSiblingTaskUid)
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .ToHashSet(StringComparer.Ordinal);
+        var ends = siblings.Where(s => s.TaskUid is not null && !referenced.Contains(s.TaskUid)).ToList();
+        if (ends.Count == 1 && referenced.Count == siblings.Count - 1)
+        {
+            return ends[0];
+        }
+
+        return siblings
+            .OrderBy(s => WbsSortKey(s.WbsCode), StringComparer.Ordinal)
+            .Last();
+    }
+
+    /// <summary>"1.10" sorts after "1.9": each WBS part padded to 6 digits.</summary>
+    private static string WbsSortKey(string? wbs) =>
+        string.Join('.', (wbs ?? string.Empty).Split('.').Select(p => int.TryParse(p, out var n) ? n.ToString("D6", CultureInfo.InvariantCulture) : p));
+
+    private async Task<(object View, bool Matches)> ReadBackTaskAsync(
+        ProjectorConnection connection,
+        string code,
+        ProjectPlanTask expected,
+        NewTaskPlan? newTask,
+        string? roleUid,
+        CancellationToken ct)
+    {
+        ProjectTaskPlan? plan;
+        try
+        {
+            plan = await WithRefreshAsync(connection, c => _soap.GetProjectTaskPlanAsync(c, code, ct), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return (new { found = (bool?)null, note = "The task plan could not be read back. Check list_project_roles with include_task_plan." }, false);
+        }
+
+        var actual = plan?.Tasks.FirstOrDefault(t => string.Equals(t.TaskUid, expected.TaskUid, StringComparison.Ordinal));
+        if (actual is null)
+        {
+            return (new { found = false, task_uid = expected.TaskUid }, false);
+        }
+
+        var roleAssigned = roleUid is not null
+            && actual.Roles.Any(r => string.Equals(r.RoleUid, roleUid, StringComparison.Ordinal));
+        var checks = new Dictionary<string, bool> { ["role_assigned"] = roleAssigned };
+        var pending = new List<string>();
+        if (newTask is not null)
+        {
+            // Right after the save Projector shows no WBS code and no planned dates; its background plan
+            // recalculation fills them a few minutes later (seen 2026-12-08). Empty = pending, not a mismatch.
+            checks["name"] = string.Equals(actual.TaskName, newTask.TaskName, StringComparison.Ordinal);
+            if (string.IsNullOrWhiteSpace(actual.WbsCode))
+            {
+                pending.Add("wbs_code");
+            }
+            else
+            {
+                checks["wbs_code"] = newTask.WbsCode is null
+                    || string.Equals(actual.WbsCode, newTask.WbsCode, StringComparison.Ordinal);
+            }
+
+            if (actual.PlannedStartDate is null && actual.PlannedEndDate is null)
+            {
+                pending.Add("planned_dates");
+            }
+            else if (newTask.PlannedDate is not null)
+            {
+                checks["planned_dates"] = actual.PlannedStartDate == newTask.PlannedDate
+                    && actual.PlannedEndDate == newTask.PlannedDate;
+            }
+
+            checks["task_type"] = string.Equals(actual.TaskTypeUid, newTask.TaskTypeUid, StringComparison.Ordinal);
+            checks["open_for_time"] = actual.OpenForTime == true;
+            checks["parent"] = string.Equals(actual.ParentTaskUid, newTask.ParentTaskUid, StringComparison.Ordinal);
+            checks["position"] = string.Equals(actual.PreviousSiblingTaskUid, newTask.PreviousSiblingTaskUid, StringComparison.Ordinal);
+        }
+
+        var matches = checks.Values.All(v => v);
+        return (new
+        {
+            found = true,
+            task_uid = actual.TaskUid,
+            wbs_code = actual.WbsCode,
+            task_name = actual.TaskName,
+            task_type = actual.TaskTypeName,
+            open_for_time = actual.OpenForTime,
+            role_assigned = roleAssigned,
+            mismatches = checks.Where(c => !c.Value).Select(c => c.Key).ToList(),
+            pending = pending.Count == 0 ? null : pending,
+            pending_note = pending.Count == 0
+                ? null
+                : "Projector fills the WBS code and planned dates of a new task a few minutes after the save " +
+                  "(background plan recalculation). The task is already open for time and the role is on it.",
+            matches
+        }, matches);
     }
 
     private async Task<BookingPerson> ResolvePersonAsync(
@@ -825,15 +1241,32 @@ public sealed class BookingToolService
     private static double RoundHours(int minutes) => Math.Round(minutes / 60.0, 2);
 
     internal static ProjectorApiException MapSaveError(
-        ProjectorApiException ex, string? createdRoleUid, bool assignedTask)
+        ProjectorApiException ex, string? createdRoleUid, bool assignedTask, string? createdTaskUid = null)
     {
+        // What was already written before the failing call (task, role, assignment), so a retry is safe.
+        var done = new List<string>();
+        if (createdTaskUid is not null)
+        {
+            done.Add($"the task was created (task_uid {createdTaskUid})");
+        }
+
+        if (createdRoleUid is not null)
+        {
+            done.Add($"a role was created (role_uid {createdRoleUid})");
+        }
+
+        if (assignedTask)
+        {
+            done.Add("the role was assigned to the task");
+        }
+
+        var written = done.Count == 0
+            ? "Nothing was saved: no task, role or assignment changed, and nothing was booked. "
+            : char.ToUpperInvariant(done[0][0]) + string.Join(", ", done)[1..] +
+              ", but the save stopped there: no hours were booked. A retry with the same arguments reuses what exists. ";
+
         if (string.Equals(ex.ErrorCode, "EntityAlreadyLocked", StringComparison.OrdinalIgnoreCase))
         {
-            var written = createdRoleUid is null
-                ? "Nothing was booked. "
-                : $"A role was created (role_uid {createdRoleUid})"
-                  + (assignedTask ? " and assigned to the task" : string.Empty)
-                  + ", but no hours were booked. ";
             return new ProjectorApiException(
                 "Projector has the project locked, usually because it is open in Edit mode in the Projector web " +
                 "app, or another save is running. " + written +
@@ -845,14 +1278,10 @@ public sealed class BookingToolService
         if (string.Equals(ex.ErrorCode, "UpdatePermissionDenied", StringComparison.OrdinalIgnoreCase)
             || string.Equals(ex.ErrorCode, "NoPermissionToBookHours", StringComparison.OrdinalIgnoreCase))
         {
-            var prefix = createdRoleUid is null
-                ? "Nothing was saved. "
-                : $"A role was created (role_uid {createdRoleUid})"
-                  + (assignedTask ? " and assigned to the task" : string.Empty)
-                  + ", but hours were not booked. ";
             return new ProjectorApiException(
-                prefix +
-                "Your Projector user needs Web Services Access U (Update) and permission to book hours. " +
+                written +
+                "Your Projector user needs Web Services Access U (Update) and permission to book hours or to " +
+                "change the project's task plan. " +
                 "Ask your Projector PSA administrator, then try again. Do not retry until the permission is changed.",
                 string.Equals(ex.ErrorCode, "NoPermissionToBookHours", StringComparison.OrdinalIgnoreCase)
                     ? "no_permission_to_book_hours"
@@ -862,10 +1291,13 @@ public sealed class BookingToolService
 
         if (string.Equals(ex.ErrorCode, WriteOutcomeUnknown, StringComparison.OrdinalIgnoreCase))
         {
-            var note = createdRoleUid is null
-                ? string.Empty
-                : $" A role may already exist (role_uid {createdRoleUid}).";
+            var note = done.Count == 0 ? string.Empty : " Already saved before: " + string.Join(", ", done) + ".";
             return new ProjectorApiException(ex.Message + note, WriteOutcomeUnknown, ex);
+        }
+
+        if (done.Count > 0)
+        {
+            return new ProjectorApiException(written + ex.Message, ex.ErrorCode, ex);
         }
 
         return ex;
@@ -897,11 +1329,11 @@ public sealed class BookingToolService
         _logger.LogInformation(
             "save_booking audit: {SaveAction} {Weeks} week(s), {PreviousHours} -> {NewHours} h, hours given {HoursGiven}, " +
             "{ExtraDays} extra day(s), {SetDays} set day(s), {CommentDays} comment(s), {DayOffWarnings} day-off warning(s), " +
-            "create role {CreateRole}, assign task {AssignTask}, gate wait {GateWaitMs} ms, read-back match {ReadBackMatches}, " +
-            "error {SaveError}",
+            "create role {CreateRole}, assign task {AssignTask}, create task {CreateTask}, task only {TaskOnly}, " +
+            "gate wait {GateWaitMs} ms, read-back match {ReadBackMatches}, error {SaveError}",
             a.Action, a.Weeks, Math.Round(a.PreviousMinutes / 60.0, 2), Math.Round(a.NewMinutes / 60.0, 2),
-            a.HoursGiven, a.ExtraDays, a.SetDays, a.Comments, a.Warnings, a.CreateRole, a.AssignTask, a.GateWaitMs,
-            a.ReadBackMatches, a.Error);
+            a.HoursGiven, a.ExtraDays, a.SetDays, a.Comments, a.Warnings, a.CreateRole, a.AssignTask, a.CreateTask,
+            a.TaskOnly, a.GateWaitMs, a.ReadBackMatches, a.Error);
 
     /// <summary>What the save_booking audit line reports: counts and flags only, no names, notes or comments.</summary>
     private sealed class SaveAudit
@@ -929,6 +1361,10 @@ public sealed class BookingToolService
         public bool CreateRole { get; set; }
 
         public bool AssignTask { get; set; }
+
+        public bool CreateTask { get; set; }
+
+        public bool TaskOnly { get; set; }
 
         public long? GateWaitMs { get; set; }
 

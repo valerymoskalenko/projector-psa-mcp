@@ -799,11 +799,18 @@ public static class ProjectorResponseParsers
         }
 
         var taskTypeNames = new Dictionary<string, string>(StringComparer.Ordinal);
+        var taskTypes = new List<ProjectPlanTaskType>();
         foreach (var type in XmlNodeHelpers.LocalNodes(Child(project, "TaskTypes"), "ProjectTaskTypeDetail"))
         {
             if (Text(type, "ProjectTaskTypeUid") is { } uid && Text(type, "ProjectTaskTypeName") is { } name)
             {
                 taskTypeNames[uid] = name;
+                taskTypes.Add(new ProjectPlanTaskType
+                {
+                    TaskTypeUid = uid,
+                    TaskTypeName = name,
+                    Inactive = string.Equals(Text(type, "InactiveFlag"), "true", StringComparison.OrdinalIgnoreCase)
+                });
             }
         }
 
@@ -838,6 +845,8 @@ public static class ProjectorResponseParsers
                 WbsCode = Text(task, "FullWbsCode"),
                 TaskName = Text(task, "TaskName"),
                 TaskTypeName = typeUid is not null ? taskTypeNames.GetValueOrDefault(typeUid) : null,
+                TaskTypeUid = typeUid,
+                PreviousSiblingTaskUid = Text(Child(task, "PreviousSiblingTaskIdentity"), "ProjectTaskUid"),
                 DurationMinutes = int.TryParse(Text(task, "DurationMinutes"), out var duration) ? duration : null,
                 EarliestStartDate = XmlNodeHelpers.ShortDate(Text(task, "EarliestStartDate")),
                 PlannedStartDate = XmlNodeHelpers.ShortDate(Text(task, "PlannedStartDateTime")),
@@ -860,7 +869,8 @@ public static class ProjectorResponseParsers
             PlanStartDate = XmlNodeHelpers.ShortDate(Text(project, "TaskPlanStartDate")),
             PlanEndDate = XmlNodeHelpers.ShortDate(Text(project, "TaskPlanEndDate")),
             MinutesPerDay = int.TryParse(Text(detail, "MinutesPerDay"), out var perDay) && perDay > 0 ? perDay : 480,
-            Tasks = tasks
+            Tasks = tasks,
+            TaskTypes = taskTypes
         };
     }
 

@@ -128,6 +128,15 @@ public static class ProjectorBookingParsers
         };
     }
 
+    public static string ParseSaveProjectTask(XDocument response)
+    {
+        var result = XmlNodeHelpers.LocalNode(response, "PwsSaveProjectTaskResult");
+        ProjectorSoapHttp.ThrowIfResultError(result);
+        var identity = XmlNodeHelpers.LocalNode(result, "ProjectTaskIdentity") ?? result;
+        return XmlNodeHelpers.Value(identity, "ProjectTaskUid")
+            ?? throw new InvalidOperationException("PwsSaveProjectTask returned no ProjectTaskUid.");
+    }
+
     public static void ParseSaveProjectTaskRole(XDocument response)
     {
         var result = XmlNodeHelpers.LocalNode(response, "PwsSaveProjectTaskRoleResult");

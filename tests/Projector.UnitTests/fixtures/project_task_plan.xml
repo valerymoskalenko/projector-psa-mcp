@@ -40,6 +40,13 @@
                   <b:ProjectTaskTypeName>Invoice Automation</b:ProjectTaskTypeName>
                 </b:ProjectTaskTypeDetail>
               </b:PwsProjectTaskTypeElement>
+              <b:PwsProjectTaskTypeElement>
+                <b:ProjectTaskTypeDetail>
+                  <b:ProjectTaskTypeUid>2300000000000000002</b:ProjectTaskTypeUid>
+                  <b:ProjectTaskTypeName>Old Support</b:ProjectTaskTypeName>
+                  <b:InactiveFlag>true</b:InactiveFlag>
+                </b:ProjectTaskTypeDetail>
+              </b:PwsProjectTaskTypeElement>
             </b:TaskTypes>
             <b:Tasks>
               <b:PwsProjectTaskElement>
@@ -53,6 +60,9 @@
                   <b:ParentTaskIdentity>
                     <b:ProjectTaskUid>2400000000000000002</b:ProjectTaskUid>
                   </b:ParentTaskIdentity>
+                  <b:PreviousSiblingTaskIdentity>
+                    <b:ProjectTaskUid>2400000000000000003</b:ProjectTaskUid>
+                  </b:PreviousSiblingTaskIdentity>
                   <b:PlannedEndDateTime>2026-10-09T08:00:00Z</b:PlannedEndDateTime>
                   <b:PlannedStartDateTime>2026-10-05T00:00:00Z</b:PlannedStartDateTime>
                   <b:Predecessors>

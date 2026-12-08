@@ -144,10 +144,16 @@ public static class ToolOutputSchemas
 
     public const string SaveBookingSchemaHint =
         "Output keys: action (saved|dry_run|refused), error, project_code, resource, role (role_uid, role_name, create), "
-        + "task (task_uid, path, assign), start_date, end_date, scheduling_mode, hours_per_period, weeks[] "
+        + "task (task_uid, task_name, wbs_code, task_type, create, created, exists, parent_task, after_task, assign), "
+        + "similar_tasks (existing tasks with similar names, check before creating), "
+        + "hours_mode (replace|keep_current_add_extras|none_task_only), "
+        + "start_date, end_date, scheduling_mode, hours_per_period, weeks[] "
         + "(week_start, scheduling_mode, previous_hours, new_hours, weekly_hours or daily_hours, notes), "
         + "skipped_weeks, warnings[] (date, kind holiday|time_off, name, planned_hours) and warnings_note, "
         + "read_back[] after a real save (week_start, expected_hours, actual_hours, matches), "
+        + "task_read_back after a task create or assign (found, task_uid, wbs_code, task_name, task_type, "
+        + "open_for_time, role_assigned, mismatches, pending (wbs_code / planned_dates that Projector fills a few "
+        + "minutes later) and pending_note, matches), "
         + "submitted (always false), finalized (always false), note. refused = nothing was written. "
         + "Error write_outcome_unknown: check list_proj_bookings / list_project_roles before retrying. "
         + "On error web_services_access_view_only or no_permission_to_book_hours nothing was booked: tell the user "
