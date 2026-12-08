@@ -226,6 +226,26 @@ public class BookingTaskTests
     }
 
     [Fact]
+    public void PlanNewTask_SiblingWithoutWbsYet_LeavesTheWbsToProjector()
+    {
+        // Two creates in a row: the first new task has no WBS code yet, so "highest + 1" would repeat its code.
+        var plan = Plan();
+        var fresh = new ProjectTaskPlan
+        {
+            ProjectCode = plan.ProjectCode,
+            PlanStartDate = plan.PlanStartDate,
+            TaskTypes = plan.TaskTypes,
+            Tasks = [.. plan.Tasks, Task("U6", null!, "Created a minute ago", previous: "U5")]
+        };
+        var (_, planned, error, _) = BookingToolService.PlanNewTask(
+            fresh, "C000123-001", "Second new task", Options("Northwind"));
+
+        error.Should().BeNull();
+        planned!.WbsCode.Should().BeNull();
+        planned.PreviousSiblingTaskUid.Should().Be("U6", "the position still follows the newest task");
+    }
+
+    [Fact]
     public void LastSibling_FollowsChain_ElseHighestWbs()
     {
         var chained = new List<ProjectPlanTask>

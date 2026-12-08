@@ -710,7 +710,12 @@ public sealed class BookingToolService
             last?.TaskUid,
             last is null ? null : TaskLabel(last),
             SimilarTasks(plan, taskName),
-            parent is not null && string.IsNullOrWhiteSpace(parent.WbsCode) ? null : NextWbsCode(parent?.WbsCode, siblings),
+            // No code when the parent or a sibling was created minutes ago and has none yet: "highest + 1" would
+            // repeat the newest task's code. Projector numbers the task itself in its background recalculation.
+            (parent is not null && string.IsNullOrWhiteSpace(parent.WbsCode))
+                || siblings.Any(s => string.IsNullOrWhiteSpace(s.WbsCode))
+                ? null
+                : NextWbsCode(parent?.WbsCode, siblings),
             plan.PlanStartDate), null, null);
     }
 
