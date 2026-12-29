@@ -541,6 +541,11 @@ public static class OAuthBrokerEndpoints
                             statusCode: 400);
                     }
                 }
+                else if (entraUsers.Mode != EntraUserCheckMode.Off)
+                {
+                    // Also the good answers: otherwise a check that never runs looks the same as one that finds nobody.
+                    logger.LogInformation("Entra user check: {State}, connection {ConnectionId}.", user, connectionId);
+                }
 
                 var tid = principal.FindFirst("tid")?.Value ?? connection.TenantId;
                 var oid = principal.FindFirst("oid")?.Value ?? connection.EntraObjectId;
