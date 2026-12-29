@@ -1,0 +1,30 @@
+name: Vulnerable packages
+
+# Checks all NuGet packages, direct and indirect, against the known vulnerabilities on nuget.org.
+# Dependabot alerts cover only the packages named in the .csproj files.
+# The job fails when a package is vulnerable (NU1901-NU1904) or when the vulnerability
+# data could not be read (NU1900, NU1905).
+# GitHub turns off scheduled workflows in a public repository after 60 days without activity:
+# turn it on again on the Actions tab.
+
+on:
+  schedule:
+    - cron: "17 12 * * 1"   # Mondays, 12:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: >-
+          dotnet restore Projector.Mcp.sln
+          -p:NuGetAudit=true -p:NuGetAuditMode=all -p:NuGetAuditLevel=low
+          "-warnaserror:NU1900;NU1901;NU1902;NU1903;NU1904;NU1905"
