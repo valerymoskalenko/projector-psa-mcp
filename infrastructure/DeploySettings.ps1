@@ -34,6 +34,8 @@ function Import-DeploySettings {
         AllowedMcpRedirectUris = @()
         ManagedIdentityGraphAppRoles = @()
         CatalogsPath           = ''
+        DisabledTools          = ''
+        RequireSameBrowserSignIn = $true
     }
     foreach ($key in $defaults.Keys) {
         if (-not $s.ContainsKey($key) -or $null -eq $s[$key] -or ($s[$key] -is [string] -and [string]::IsNullOrWhiteSpace($s[$key]))) {

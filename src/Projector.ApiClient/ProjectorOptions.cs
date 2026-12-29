@@ -46,6 +46,18 @@ public sealed class ProjectorOptions
     /// </summary>
     public string GetReportUsers { get; set; } = "";
 
+    /// <summary>
+    /// Tools switched off for everyone: tool names separated by commas or semicolons, e.g. <c>save_booking</c>.
+    /// <c>save_booking.create_task</c> switches off only the creation of project tasks. Empty = every tool is on.
+    /// </summary>
+    public string DisabledTools { get; set; } = "";
+
+    /// <summary>
+    /// Accept the sign-in callbacks only from the browser that started the sign-in (a cookie per sign-in step).
+    /// Turn it off only when a client can't keep cookies during the sign-in.
+    /// </summary>
+    public bool RequireSameBrowserSignIn { get; set; } = true;
+
     /// <summary>Azure Key Vault URI, e.g. https://my-vault.vault.azure.net/. Empty = skip KV load.</summary>
     public string? KeyVaultUri { get; set; }
 

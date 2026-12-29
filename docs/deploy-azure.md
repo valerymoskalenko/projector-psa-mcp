@@ -105,6 +105,20 @@ Then connect a client: [VS Code](clients/vscode.md), [Cursor](clients/cursor.md)
 3. **Projector sign-in** and consent.
 4. The server stores the encrypted Projector session in SQL and returns an authorization code to the client, which exchanges it for a 1-hour JWT plus a refresh token (a new refresh token is returned on every refresh).
 
+Steps 2 and 3 have to come back to the browser that started them: the server leaves a short-lived cookie before each redirect and refuses a callback without it. So nobody can start a sign-in and let somebody else finish it. If a client can't keep cookies during the sign-in, set `RequireSameBrowserSignIn = $false` in the settings file.
+
+## Switching tools off
+
+`DisabledTools` in the settings file (App Service setting `Projector__DisabledTools`) switches tools off for everyone: they disappear from the tool list and calls are refused with `tool_disabled`. Names are separated by `;`. `save_booking.create_task` switches off only the creation of project tasks, and `save_expenses` also closes the receipt upload. A running session of a client may show the old tool list for a while; its calls are refused all the same.
+
+To switch a tool off at once, without a release (the site restarts):
+
+```powershell
+az webapp config appsettings set -g <ResourceGroup> -n <WebAppName> --settings "Projector__DisabledTools=save_booking" -o none
+```
+
+Then put the same value in the settings file. `Publish-App.ps1` stops when the site and the file differ, so a release never switches a tool on again by accident. `/health/components` names the tools that are off and reports a name that matches no tool.
+
 ## Allowed redirect URIs
 
 The OAuth broker only redirects to allowlisted client callbacks. Allowed by default:

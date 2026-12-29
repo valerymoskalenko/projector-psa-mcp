@@ -4,9 +4,11 @@ using Azure.Identity;
 using Azure.Security.KeyVault.Secrets;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol.Server;
 using Projector.ApiClient;
 using Projector.Application.Persistence;
 using Projector.Mcp.Server.Auth;
+using Projector.Mcp.Server.Tools;
 
 namespace Projector.Mcp.Server.Hosting;
 
@@ -143,7 +145,7 @@ internal sealed class ServiceCheck : IHealthCheck
 /// The settings a hosted server can't work without. When the App Service settings get wiped (2026-10-05) the server
 /// usually doesn't start at all, but a partial wipe shows up here.
 /// </summary>
-internal sealed class ConfigurationCheck(IOptions<ProjectorOptions> options) : IHealthCheck
+internal sealed class ConfigurationCheck(IOptions<ProjectorOptions> options, IEnumerable<McpServerTool> tools) : IHealthCheck
 {
     public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
     {
@@ -182,9 +184,30 @@ internal sealed class ConfigurationCheck(IOptions<ProjectorOptions> options) : I
             }
         }
 
-        return Task.FromResult(missing.Count == 0
-            ? HealthCheckResult.Healthy("Required settings are present.")
-            : HealthCheckResult.Unhealthy("Missing settings: " + string.Join(", ", missing) + "."));
+        if (missing.Count > 0)
+        {
+            return Task.FromResult(HealthCheckResult.Unhealthy("Missing settings: " + string.Join(", ", missing) + "."));
+        }
+
+        // The setting's text is not repeated: this answer is public.
+        if (ToolSwitchFilter.Unknown(o.DisabledTools, tools.Select(t => t.ProtocolTool.Name)).Count > 0)
+        {
+            return Task.FromResult(HealthCheckResult.Unhealthy("Projector:DisabledTools names a tool that doesn't exist, so that switch does nothing."));
+        }
+
+        var text = "Required settings are present.";
+        var disabled = ToolSwitchFilter.Names(o.DisabledTools);
+        if (disabled.Count > 0)
+        {
+            text += " Switched off: " + string.Join(", ", disabled.Order(StringComparer.Ordinal)) + ".";
+        }
+
+        if (!o.RequireSameBrowserSignIn)
+        {
+            text += " Warning: sign-ins are not tied to one browser (Projector:RequireSameBrowserSignIn is off).";
+        }
+
+        return Task.FromResult(HealthCheckResult.Healthy(text));
     }
 }
 

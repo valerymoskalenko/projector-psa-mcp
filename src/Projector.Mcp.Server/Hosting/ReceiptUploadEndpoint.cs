@@ -1,6 +1,9 @@
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.Options;
+using Projector.ApiClient;
 using Projector.Application.Tools;
 using Projector.Domain.Exceptions;
+using Projector.Mcp.Server.Tools;
 
 namespace Projector.Mcp.Server.Hosting;
 
@@ -21,10 +24,17 @@ public static class ReceiptUploadEndpoint
             HttpContext http,
             ReceiptUploadTickets tickets,
             ExpenseToolService expenses,
+            IOptions<ProjectorOptions> options,
             ILoggerFactory loggerFactory) =>
         {
             var logger = loggerFactory.CreateLogger(typeof(ReceiptUploadEndpoint));
             var ct = http.RequestAborted;
+            // The upload is the second way to save receipts: it goes off together with save_expenses.
+            if (ToolSwitchFilter.Refusal(options.Value.DisabledTools, "save_expenses", null) is { } switchedOff)
+            {
+                return Refuse(logger, StatusCodes.Status403Forbidden, "tool_disabled", switchedOff);
+            }
+
             if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
             {
                 limit.MaxRequestBodySize = MaxRequestBytes;

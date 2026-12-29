@@ -36,6 +36,13 @@ if ($SubscriptionId) {
     az account set --subscription $SubscriptionId | Out-Null
 }
 
+# A tool switched off on the site must not come back with a release: the settings file has to say the same.
+$liveDisabledTools = az webapp config appsettings list -g $ResourceGroup -n $WebAppName --query "[?name=='Projector__DisabledTools'].value | [0]" -o tsv
+if ($LASTEXITCODE -ne 0) { throw "Can't read the App Service settings of $WebAppName" }
+if ($liveDisabledTools -and $liveDisabledTools.Trim() -ne $cfg.DisabledTools.Trim()) {
+    throw "Projector__DisabledTools is '$liveDisabledTools' on the site but '$($cfg.DisabledTools)' in the settings file. Put the value you want in the file, and to switch a tool on again, first clear the setting on the site."
+}
+
 # Safety: never delete RG / vault
 az group show -n $ResourceGroup -o none
 az keyvault show -n $KeyVaultName -o none
@@ -141,7 +148,9 @@ $settingsArgs = @(
     "Projector__SqlConnectionString=$sqlConn",
     "Projector__UseSqlTokenStore=true",
     "Projector__AllowedMcpRedirectUrisCsv=$allowedRedirectCsv",
-    "Projector__EntraTenantId=$tenantId"
+    "Projector__EntraTenantId=$tenantId",
+    "Projector__DisabledTools=$($cfg.DisabledTools)",
+    "Projector__RequireSameBrowserSignIn=$("$($cfg.RequireSameBrowserSignIn)".ToLowerInvariant())"
 )
 if ($entraAppId) { $settingsArgs += "Projector__EntraClientId=$entraAppId" }
 # Who sees get_report ('*' = everyone, or Entra object ids). Kept here so a settings wipe plus redeploy restores it.

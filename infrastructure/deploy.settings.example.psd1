@@ -29,6 +29,15 @@
     # (Publish-App.ps1 then leaves the App Service setting as it is).
     GetReportUsers = ''
 
+    # Tools switched off for everyone, separated by ';', e.g. 'save_booking'. 'save_booking.create_task' switches off
+    # only the creation of project tasks. Empty = every tool is on.
+    # In a hurry: az webapp config appsettings set ... --settings "Projector__DisabledTools=save_booking"; then put
+    # the same value here, or Publish-App.ps1 stops.
+    DisabledTools = ''
+
+    # Accept a sign-in only in the browser that started it. $false only when a client can't keep cookies.
+    RequireSameBrowserSignIn = $true
+
     # Folder with your own reference catalogs (*.json) that replace the samples in
     # src/Projector.Mcp.Server/resources/catalogs at publish time. Relative to this file.
     CatalogsPath = ''

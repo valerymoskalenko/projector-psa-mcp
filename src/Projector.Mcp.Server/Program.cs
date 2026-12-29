@@ -198,7 +198,7 @@ static async Task<int> RunStdioAsync(CancellationToken ct)
         })
         .WithStdioServerTransport()
         .WithToolsFromAssembly()
-        .WithRequestFilters(filters => filters.AddCallToolFilter(ToolCallLogFilter.Filter).AddCallToolFilter(CopilotToolNameFilter.Filter).AddCallToolFilter(ReportAccessFilter.CallFilter).AddCallToolFilter(ToolArgumentFilter.Filter).AddListToolsFilter(ReportAccessFilter.ListFilter))
+        .WithRequestFilters(filters => filters.AddCallToolFilter(ToolCallLogFilter.Filter).AddCallToolFilter(CopilotToolNameFilter.Filter).AddCallToolFilter(ReportAccessFilter.CallFilter).AddCallToolFilter(ToolSwitchFilter.CallFilter).AddCallToolFilter(ToolArgumentFilter.Filter).AddListToolsFilter(ReportAccessFilter.ListFilter).AddListToolsFilter(ToolSwitchFilter.ListFilter))
         .WithResourcesFromAssembly()
         .WithPromptsFromAssembly();
 

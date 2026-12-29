@@ -92,6 +92,7 @@ public static class OAuthBrokerEndpoints
             {
                 // Local/dev without Entra: skip hop and go straight to Projector (CLI Inspector path).
                 return StartProjectorAuthorize(
+                    request.HttpContext,
                     opts,
                     pendingStore,
                     clientRedirect,
@@ -119,6 +120,7 @@ public static class OAuthBrokerEndpoints
                 Kind = PendingKind.CopilotAuthorize
             };
             pendingStore.SaveFlow(flowId, pending);
+            SignInBrowser.Remember(request.HttpContext, opts, flowId);
 
             var entraRedirect = $"{opts.PublicBaseUrl.TrimEnd('/')}/oauth/entra/callback";
             var entraAuthorize =
@@ -138,7 +140,8 @@ public static class OAuthBrokerEndpoints
             HttpRequest request,
             IOptions<ProjectorOptions> options,
             IPendingAuthorizationStore pendingStore,
-            IHttpClientFactory httpClientFactory) =>
+            IHttpClientFactory httpClientFactory,
+            ILoggerFactory loggerFactory) =>
         {
             var opts = options.Value;
             var code = request.Query["code"].ToString();
@@ -153,6 +156,13 @@ public static class OAuthBrokerEndpoints
             if (pending is null || pending.IsExpired)
             {
                 return Results.BadRequest("Invalid or expired Entra OAuth state.");
+            }
+
+            if (!SignInBrowser.Started(request.HttpContext, opts, flowId))
+            {
+                loggerFactory.CreateLogger("Projector.Mcp.OAuth.EntraCallback")
+                    .LogWarning("Entra callback rejected: other_browser. corr={Corr}", Correlation(flowId));
+                return Results.BadRequest(SignInBrowser.Refusal);
             }
 
             try
@@ -175,6 +185,7 @@ public static class OAuthBrokerEndpoints
                 pendingStore.UpdateFlow(flowId, pending);
 
                 return StartProjectorAuthorize(
+                    request.HttpContext,
                     opts,
                     pendingStore,
                     pending.ClientRedirectUri,
@@ -204,7 +215,7 @@ public static class OAuthBrokerEndpoints
             var code = request.Query["code"].ToString();
             var state = request.Query["state"].ToString();
             var error = request.Query["error"].ToString();
-            var corr = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(state ?? "")))[..8];
+            var corr = Correlation(state);
             var stage = "start";
 
             if (!string.IsNullOrEmpty(error))
@@ -214,6 +225,13 @@ public static class OAuthBrokerEndpoints
                     corr,
                     LogText.Clean(error));
                 return Results.BadRequest($"Projector authorization error: {error}");
+            }
+
+            // Before the pending sign-in is taken: a callback from another browser must not use it up.
+            if (!SignInBrowser.Started(request.HttpContext, options.Value, state))
+            {
+                logger.LogWarning("Projector callback rejected: other_browser. corr={Corr}", corr);
+                return Results.BadRequest(SignInBrowser.Refusal);
             }
 
             try
@@ -687,7 +705,11 @@ public static class OAuthBrokerEndpoints
         });
     }
 
+    private static string Correlation(string? state) =>
+        Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(state ?? "")))[..8];
+
     private static IResult StartProjectorAuthorize(
+        HttpContext context,
         ProjectorOptions opts,
         IPendingAuthorizationStore pendingStore,
         string clientRedirect,
@@ -718,6 +740,7 @@ public static class OAuthBrokerEndpoints
             ProjectorAccountCode = opts.AccountCode,
             ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10)
         });
+        SignInBrowser.Remember(context, opts, projectorState);
 
         if (!string.IsNullOrEmpty(flowId))
         {
