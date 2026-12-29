@@ -259,7 +259,7 @@ public class ProtocolTests : IClassFixture<ProjectorWebApplicationFactory>
         body.GetProperty("cached").GetBoolean().Should().BeFalse();
         var components = body.GetProperty("components");
         components.EnumerateObject().Select(p => p.Name).Should()
-            .BeEquivalentTo("service", "configuration", "sql", "keyVault", "projector", "appInsights");
+            .BeEquivalentTo("service", "configuration", "sql", "keyVault", "projector", "entraUsers", "appInsights");
         components.GetProperty("projector").GetProperty("description").GetString().Should().Contain("HTTP 200");
 
         var again = JsonDocument.Parse(await client.GetStringAsync("/health/components")).RootElement;

@@ -87,6 +87,19 @@ public sealed class ProjectorOptions
 
     public string EntraTenantId { get; set; } = "";
 
+    /// <summary>
+    /// When an MCP client renews its token, ask Microsoft Graph whether the user is still there: <c>off</c> (default),
+    /// <c>log</c> (write the result to the log only) or <c>enforce</c> (a deleted or blocked user, or one whose sessions
+    /// were revoked, loses the connection). Needs the Graph application permission User.Read.All.
+    /// </summary>
+    public string EntraUserCheck { get; set; } = "";
+
+    /// <summary>
+    /// The tenant of the Azure subscription, where the web app's managed identity lives. Users of this tenant are checked
+    /// with the managed identity, users of <see cref="EntraTenantId"/> (when it is another tenant) with the sign-in app.
+    /// </summary>
+    public string ManagedIdentityTenantId { get; set; } = "";
+
     /// <summary>Static MCP OAuth client ID expected from Copilot / declarative agent.</summary>
     public string McpOAuthClientId { get; set; } = "";
 

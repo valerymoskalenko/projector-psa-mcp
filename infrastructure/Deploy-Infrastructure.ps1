@@ -67,7 +67,8 @@ Write-Host "Key Vault OK: $KeyVaultName ($($kvObj.properties.vaultUri)) - will n
 $signedIn = az ad signed-in-user show -o json | ConvertFrom-Json
 $sqlAdminOid = $signedIn.id
 $sqlAdminLogin = $signedIn.userPrincipalName
-$tenantId = $account.tenantId
+$tenantId = $account.tenantId                 # Azure resources and the managed identity
+$entraTenantId = Resolve-EntraTenant -Settings $cfg -SubscriptionTenantId $tenantId  # people who sign in
 $publicBaseUrl = "https://$WebAppName.azurewebsites.net"
 $entraRedirect = "$publicBaseUrl/oauth/entra/callback"
 $teamsRedirect = 'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect'
@@ -160,19 +161,31 @@ Ensure-KeyVaultSecret -Name 'ProjectorMcpJwtSigningKey' -Value (New-RandomSecret
 Ensure-KeyVaultSecret -Name 'ProjectorTokenEncryptionKey' -Value (New-RandomSecret -Bytes 32)
 
 # Entra hop app (OIDC for tid/oid)
-$entraAppId = Ensure-EntraApp `
-    -DisplayName $cfg.EntraHopAppName `
-    -RedirectUris @($entraRedirect) `
-    -SecretNameInVault 'ProjectorMcpEntraClientSecret'
+if ($cfg.EntraAppManagedByScript) {
+    $entraAppId = Ensure-EntraApp `
+        -DisplayName $cfg.EntraHopAppName `
+        -RedirectUris @($entraRedirect) `
+        -SecretNameInVault 'ProjectorMcpEntraClientSecret'
 
-# Store Entra client id in KV for app settings / local use
-$prev = $ErrorActionPreference
-$ErrorActionPreference = 'Continue'
-$entraIdSecret = az keyvault secret show --vault-name $KeyVaultName --name 'ProjectorMcpEntraClientId' -o json 2>$null
-$ErrorActionPreference = $prev
-if ($LASTEXITCODE -ne 0) { $entraIdSecret = $null }
-if (-not $entraIdSecret) {
-    az keyvault secret set --vault-name $KeyVaultName --name 'ProjectorMcpEntraClientId' --value $entraAppId -o none
+    # Store Entra client id in KV for app settings / local use
+    $prev = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    $entraIdSecret = az keyvault secret show --vault-name $KeyVaultName --name 'ProjectorMcpEntraClientId' -o json 2>$null
+    $ErrorActionPreference = $prev
+    if ($LASTEXITCODE -ne 0) { $entraIdSecret = $null }
+    if (-not $entraIdSecret) {
+        az keyvault secret set --vault-name $KeyVaultName --name 'ProjectorMcpEntraClientId' --value $entraAppId -o none
+    }
+}
+else {
+    # Somebody else's app: read its id, never look it up, change it or create a secret.
+    $entraAppId = az keyvault secret show --vault-name $KeyVaultName --name 'ProjectorMcpEntraClientId' --query value -o tsv
+    if ($LASTEXITCODE -ne 0 -or -not $entraAppId) {
+        throw "The sign-in app is not managed by this script, and Key Vault $KeyVaultName has no ProjectorMcpEntraClientId."
+    }
+    az keyvault secret show --vault-name $KeyVaultName --name 'ProjectorMcpEntraClientSecret' --query id -o none
+    if ($LASTEXITCODE -ne 0) { throw "Key Vault $KeyVaultName has no ProjectorMcpEntraClientSecret." }
+    Write-Host "Sign-in app $entraAppId in tenant $entraTenantId is managed elsewhere (left unchanged)"
 }
 
 # MCP OAuth static client for Copilot / declarative agent
@@ -268,7 +281,9 @@ az webapp config appsettings set `
         Projector__RequestedScopes=allowFullPermissions `
         Projector__SqlConnectionString=$sqlConn `
         Projector__EntraClientId=$entraAppId `
-        Projector__EntraTenantId=$tenantId `
+        Projector__EntraTenantId=$entraTenantId `
+        Projector__ManagedIdentityTenantId=$tenantId `
+        Projector__EntraUserCheck=$($cfg.EntraUserCheck) `
         Projector__McpOAuthClientId=$mcpClientId `
         Projector__UseSqlTokenStore=true `
         Projector__AllowedMcpRedirectUrisCsv=$redirectCsv `

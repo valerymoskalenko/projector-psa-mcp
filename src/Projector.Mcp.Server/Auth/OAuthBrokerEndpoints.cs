@@ -360,6 +360,8 @@ public static class OAuthBrokerEndpoints
             IOptions<ProjectorOptions> options,
             IPendingAuthorizationStore pendingStore,
             IProjectorConnectionStore connectionStore,
+            IProjectorTokenClient projectorTokens,
+            EntraUserCheck entraUsers,
             McpJwtIssuer jwtIssuer,
             ILoggerFactory loggerFactory) =>
         {
@@ -463,7 +465,8 @@ public static class OAuthBrokerEndpoints
                     pending.ConnectionId,
                     pending.TenantId ?? connection.TenantId,
                     pending.EntraObjectId ?? connection.EntraObjectId,
-                    pending.ProjectorAccountCode ?? connection.ProjectorAccountCode ?? options.Value.AccountCode);
+                    pending.ProjectorAccountCode ?? connection.ProjectorAccountCode ?? options.Value.AccountCode,
+                    signedInAt: DateTimeOffset.UtcNow);
 
                 logger.LogInformation(
                     "Token exchange succeeded for connection {ConnectionId} (tid={TenantId}, client_id={ClientId}, {Client}).",
@@ -508,6 +511,37 @@ public static class OAuthBrokerEndpoints
                     return Results.Json(new { error = "invalid_grant", error_description = "refresh_connection_missing" }, statusCode: 400);
                 }
 
+                var signedInAt = McpJwtIssuer.SignedInAt(principal);
+                var user = await entraUsers.CheckAsync(
+                    connection.TenantId, connection.EntraObjectId, signedInAt, request.HttpContext.RequestAborted);
+                if (user is EntraUserState.Deleted or EntraUserState.Blocked or EntraUserState.SessionsRevoked)
+                {
+                    var enforce = entraUsers.Mode == EntraUserCheckMode.Enforce;
+                    logger.LogWarning(
+                        "Entra user check: {State}, connection {ConnectionId} {Action} (user {UserId}).",
+                        user,
+                        connectionId,
+                        enforce ? "ended" : "would end (log mode)",
+                        connection.EntraObjectId);
+                    if (enforce)
+                    {
+                        // Out of the store first: that also stops the access tokens that are still valid.
+                        connectionStore.Remove(connectionId);
+                        try
+                        {
+                            await projectorTokens.RevokeAsync(connection, CancellationToken.None);
+                        }
+                        catch (Exception ex) when (ex is ProjectorApiException or HttpRequestException or TaskCanceledException)
+                        {
+                            logger.LogWarning("Projector session of connection {ConnectionId} could not be revoked ({Error}).", connectionId, ex.GetType().Name);
+                        }
+
+                        return Results.Json(
+                            new { error = "invalid_grant", error_description = "The Microsoft Entra account behind this connection is blocked or deleted, or its sessions were revoked. Sign in again." },
+                            statusCode: 400);
+                    }
+                }
+
                 var tid = principal.FindFirst("tid")?.Value ?? connection.TenantId;
                 var oid = principal.FindFirst("oid")?.Value ?? connection.EntraObjectId;
                 var account = principal.FindFirst("projector_account")?.Value
@@ -515,7 +549,7 @@ public static class OAuthBrokerEndpoints
                     ?? options.Value.AccountCode;
 
                 var accessToken = jwtIssuer.CreateAccessToken(connectionId, tid, oid, account);
-                var newRefresh = jwtIssuer.CreateRefreshToken(connectionId, tid, oid, account);
+                var newRefresh = jwtIssuer.CreateRefreshToken(connectionId, tid, oid, account, signedInAt: signedInAt);
                 // Which client refreshes (and which signs in again instead) is only visible here: name it.
                 var refreshClientId = form["client_id"].ToString();
                 logger.LogInformation(

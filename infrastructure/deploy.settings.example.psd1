@@ -17,6 +17,19 @@
     EntraHopAppName    = 'Projector-MCP-EntraHop'     # Entra app for the optional tenant sign-in step
     McpOAuthAppName    = 'Projector-MCP-OAuthClient'  # Entra app used as the static client for M365 Copilot
 
+    # Tenant whose users sign in. Empty = the tenant of the Azure subscription.
+    EntraTenantId = ''
+    # $true: Deploy-Infrastructure.ps1 creates and updates the sign-in app (EntraHopAppName) in the subscription's tenant.
+    # $false: somebody else owns the app, e.g. in another tenant. The scripts then never look it up, change it or create a
+    # secret; its client id and secret have to be in the Key Vault (ProjectorMcpEntraClientId / ProjectorMcpEntraClientSecret).
+    EntraAppManagedByScript = $true
+
+    # When a client renews its token (about hourly), ask Microsoft Graph whether the user is still there:
+    # 'off', 'log' (log the result only) or 'enforce' (blocked and deleted users lose the connection).
+    # Needs the Graph application permission User.Read.All for the managed identity (ManagedIdentityGraphAppRoles below)
+    # and, when EntraTenantId is another tenant, for the sign-in app there.
+    EntraUserCheck = 'off'
+
     # Extra MCP client redirect URIs to allow (e.g. a Copilot Studio connector callback).
     AllowedMcpRedirectUris = @()
 

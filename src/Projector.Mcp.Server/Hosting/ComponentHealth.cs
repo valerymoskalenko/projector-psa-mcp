@@ -36,6 +36,7 @@ public static class ComponentHealth
             .AddCheck<SqlCheck>("sql", tags: [Tag], timeout: CheckTimeout)
             .AddCheck<KeyVaultCheck>("keyVault", tags: [Tag], timeout: CheckTimeout)
             .AddCheck<ProjectorCheck>("projector", tags: [Tag], timeout: CheckTimeout)
+            .AddCheck<EntraUsersCheck>("entraUsers", tags: [Tag], timeout: CheckTimeout)
             .AddCheck<AppInsightsCheck>("appInsights", tags: [Tag]);
         return services;
     }
@@ -313,6 +314,56 @@ internal sealed class ProjectorCheck(IHttpClientFactory httpFactory, IOptions<Pr
         {
             return HealthCheckResult.Unhealthy("Projector sign-in host does not answer.", ex);
         }
+    }
+}
+
+/// <summary>
+/// The check of people who left can really read the users. A missing Graph permission would otherwise stay unnoticed:
+/// the check then lets everybody through. Off = Healthy, the check is optional.
+/// </summary>
+internal sealed class EntraUsersCheck(IOptions<ProjectorOptions> options, EntraUserCheck users) : IHealthCheck
+{
+    public async Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context, CancellationToken cancellationToken = default)
+    {
+        var o = options.Value;
+        if (!EntraUserCheck.TryMode(o.EntraUserCheck, out var mode))
+        {
+            return HealthCheckResult.Unhealthy("Projector:EntraUserCheck is not off, log or enforce, so nobody is checked.");
+        }
+
+        if (mode == EntraUserCheckMode.Off)
+        {
+            return HealthCheckResult.Healthy("Off: people who left keep access until their client stops renewing.");
+        }
+
+        var tenants = new[] { o.EntraTenantId, o.ManagedIdentityTenantId }
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (tenants.Count == 0)
+        {
+            return HealthCheckResult.Unhealthy("The check is on, but no tenant is configured, so nobody is checked.");
+        }
+
+        try
+        {
+            foreach (var tenant in tenants)
+            {
+                if (await users.ProblemAsync(tenant, cancellationToken) is { } problem)
+                {
+                    var which = string.Equals(tenant, o.EntraTenantId, StringComparison.OrdinalIgnoreCase) ? "sign-in tenant" : "subscription tenant";
+                    return HealthCheckResult.Unhealthy($"Users of the {which} are not checked: {problem}.");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return HealthCheckResult.Unhealthy("Microsoft Graph can't be asked, so nobody is checked.", ex);
+        }
+
+        return HealthCheckResult.Healthy(mode == EntraUserCheckMode.Enforce
+            ? $"On in {tenants.Count} tenant(s): blocked or deleted users lose access at the next token renewal."
+            : $"Log only in {tenants.Count} tenant(s): results are logged, nobody loses access.");
     }
 }
 

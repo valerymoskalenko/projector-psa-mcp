@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
@@ -9,6 +10,12 @@ namespace Projector.Mcp.Server.Auth;
 
 public sealed class McpJwtIssuer
 {
+    /// <summary>
+    /// When the person signed in; handed on from refresh token to refresh token. Not named auth_time: the token handler
+    /// renames that claim when it reads a token.
+    /// </summary>
+    public const string SignedInAtClaim = "signed_in_at";
+
     private readonly ProjectorOptions _options;
     private readonly SymmetricSecurityKey _key;
 
@@ -43,7 +50,8 @@ public sealed class McpJwtIssuer
             tenantId,
             entraObjectId,
             projectorAccount,
-            lifetime ?? TimeSpan.FromHours(1));
+            lifetime ?? TimeSpan.FromHours(1),
+            signedInAt: null);
     }
 
     public string CreateRefreshToken(
@@ -51,7 +59,8 @@ public sealed class McpJwtIssuer
         string? tenantId = null,
         string? entraObjectId = null,
         string? projectorAccount = null,
-        TimeSpan? lifetime = null)
+        TimeSpan? lifetime = null,
+        DateTimeOffset? signedInAt = null)
     {
         return CreateToken(
             connectionId,
@@ -59,8 +68,14 @@ public sealed class McpJwtIssuer
             tenantId,
             entraObjectId,
             projectorAccount,
-            lifetime ?? TimeSpan.FromDays(30));
+            lifetime ?? TimeSpan.FromDays(30),
+            signedInAt);
     }
+
+    public static DateTimeOffset? SignedInAt(ClaimsPrincipal refreshToken) =>
+        long.TryParse(refreshToken.FindFirst(SignedInAtClaim)?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var seconds)
+            ? DateTimeOffset.FromUnixTimeSeconds(seconds)
+            : null;
 
     public ClaimsPrincipal? ValidateRefreshToken(string refreshToken)
     {
@@ -93,7 +108,8 @@ public sealed class McpJwtIssuer
         string? tenantId,
         string? entraObjectId,
         string? projectorAccount,
-        TimeSpan lifetime)
+        TimeSpan lifetime,
+        DateTimeOffset? signedInAt)
     {
         var expires = DateTime.UtcNow.Add(lifetime);
         var credentials = new SigningCredentials(_key, SecurityAlgorithms.HmacSha256);
@@ -118,6 +134,11 @@ public sealed class McpJwtIssuer
         if (!string.IsNullOrWhiteSpace(projectorAccount))
         {
             claims.Add(new Claim("projector_account", projectorAccount));
+        }
+
+        if (signedInAt is { } at)
+        {
+            claims.Add(new Claim(SignedInAtClaim, at.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)));
         }
 
         var token = new JwtSecurityToken(

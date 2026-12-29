@@ -98,6 +98,9 @@ public static class ProjectorMcpHttpHost
 
         builder.Services.AddHttpContextAccessor();
         builder.Services.AddHttpClient("EntraToken");
+        builder.Services.AddHttpClient(EntraUserCheck.HttpClientName);
+        builder.Services.AddSingleton<IGraphTokenSource, GraphTokenSource>();
+        builder.Services.AddSingleton<EntraUserCheck>();
         builder.Services.AddSingleton<McpJwtIssuer>();
         builder.Services.AddSingleton<ReceiptUploadTickets>();
         builder.Services.AddSingleton<Projector.Application.Tools.IReceiptUploadTickets>(sp => sp.GetRequiredService<ReceiptUploadTickets>());

@@ -107,6 +107,16 @@ Then connect a client: [VS Code](clients/vscode.md), [Cursor](clients/cursor.md)
 
 Steps 2 and 3 have to come back to the browser that started them: the server leaves a short-lived cookie before each redirect and refuses a callback without it. So nobody can start a sign-in and let somebody else finish it. If a client can't keep cookies during the sign-in, set `RequireSameBrowserSignIn = $false` in the settings file.
 
+### Sign-in app in another tenant
+
+By default the scripts create the sign-in app in the tenant of the Azure subscription. When the users are in another tenant, an administrator there registers the app (single tenant, web redirect URI `https://<WebAppName>.azurewebsites.net/oauth/entra/callback`, delegated `openid` and `profile` with admin consent). Put its client id and secret into the Key Vault as `ProjectorMcpEntraClientId` and `ProjectorMcpEntraClientSecret`, and set `EntraTenantId` and `EntraAppManagedByScript = $false` in the settings file. The tenant is read only at a new sign-in: people who are already connected stay connected.
+
+### People who leave
+
+The Entra sign-in runs only when somebody connects; after that the client renews its token by itself. With `EntraUserCheck = 'enforce'` the server asks Microsoft Graph at each renewal (about hourly) whether the account is still there. A blocked or deleted user, or one whose sessions were revoked after the sign-in, loses the connection, and the Projector session is revoked. Without a definite answer (Graph not reachable, permission missing) the user keeps access and the log gets a warning. Start with `'log'`, which only logs the result.
+
+It needs the Graph **application** permission `User.Read.All`: for the web app's managed identity (`ManagedIdentityGraphAppRoles`) to check users of the subscription's tenant, and for the sign-in app when it is in another tenant. `/health/components` shows under `entraUsers` whether the server can read the users.
+
 ## Switching tools off
 
 `DisabledTools` in the settings file (App Service setting `Projector__DisabledTools`) switches tools off for everyone: they disappear from the tool list and calls are refused with `tool_disabled`. Names are separated by `;`. `save_booking.create_task` switches off only the creation of project tasks, and `save_expenses` also closes the receipt upload. A running session of a client may show the old tool list for a while; its calls are refused all the same.

@@ -15,6 +15,7 @@ Please report vulnerabilities privately through [GitHub Security Advisories](htt
 - **One browser per sign-in.** The callbacks of the sign-in steps are accepted only from the browser that started them (a short-lived `HttpOnly` cookie per step), so a sign-in link sent to somebody else is useless.
 - **Origin check.** `/mcp` rejects requests with a browser `Origin` that is not allowlisted (DNS-rebinding protection).
 - **Optional tenant restriction.** With the Entra sign-in step enabled, only users of your Microsoft Entra tenant can connect.
+- **People who leave.** The Entra step runs only at the first connect. With `Projector:EntraUserCheck` = `enforce` the server also asks Microsoft Graph at every token renewal (about hourly) and ends the connection of a blocked or deleted user. It is off by default, because it needs the Graph application permission `User.Read.All`.
 - **Managed identity.** In Azure, Key Vault and SQL are accessed with the web app's managed identity; there are no passwords in configuration.
 
 ## Operator checklist

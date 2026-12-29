@@ -94,8 +94,12 @@ Copy-Item -Path $zipPath -Destination $deployZip -Force
 
 Write-Host "Deploying zip to $WebAppName ..."
 $publicBaseUrl = "https://$WebAppName.azurewebsites.net"
-$tenantId = (az account show --query tenantId -o tsv)
+$subscriptionTenantId = (az account show --query tenantId -o tsv)
+$tenantId = Resolve-EntraTenant -Settings $cfg -SubscriptionTenantId $subscriptionTenantId
 $entraAppId = az keyvault secret show --vault-name $KeyVaultName --name ProjectorMcpEntraClientId --query value -o tsv 2>$null
+if (-not $cfg.EntraAppManagedByScript -and -not $entraAppId) {
+    throw "The sign-in app is not managed by these scripts, and Key Vault $KeyVaultName has no ProjectorMcpEntraClientId."
+}
 $mcpClientId = az keyvault secret show --vault-name $KeyVaultName --name ProjectorMcpOAuthClientId --query value -o tsv 2>$null
 $sqlConn = "Server=tcp:$($cfg.SqlServerName).database.windows.net,1433;Database=$($cfg.SqlDatabaseName);Authentication=Active Directory Managed Identity;Encrypt=True;TrustServerCertificate=False;"
 $teamsRedirect = 'https://teams.microsoft.com/api/platform/v1.0/oAuthRedirect'
@@ -149,6 +153,8 @@ $settingsArgs = @(
     "Projector__UseSqlTokenStore=true",
     "Projector__AllowedMcpRedirectUrisCsv=$allowedRedirectCsv",
     "Projector__EntraTenantId=$tenantId",
+    "Projector__ManagedIdentityTenantId=$subscriptionTenantId",
+    "Projector__EntraUserCheck=$($cfg.EntraUserCheck)",
     "Projector__DisabledTools=$($cfg.DisabledTools)",
     "Projector__RequireSameBrowserSignIn=$("$($cfg.RequireSameBrowserSignIn)".ToLowerInvariant())"
 )
