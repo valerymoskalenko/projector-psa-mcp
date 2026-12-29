@@ -79,7 +79,9 @@ At the end it prints the **Projector callback URL**. Make sure it matches the re
 ./infrastructure/Publish-App.ps1
 ```
 
-It builds `src/Projector.Mcp.Server`, zip-deploys it through Kudu, re-merges the app settings, restarts the app and waits for `/health`.
+It builds `src/Projector.Mcp.Server`, uploads it as a new package, re-merges the app settings, restarts the app and waits for `/health`.
+
+The site [runs from the package](https://learn.microsoft.com/azure/app-service/deploy-run-package): App Service mounts the zip in `/home/data/SitePackages` that `packagename.txt` names. The previous version keeps running from its own zip until the restart, so a release never changes files under a running server. Expect no answers for one to three minutes around the restart. The last five packages stay on the site; to go back at once, write the name of an older one into `packagename.txt` (Kudu: `PUT /api/vfs/data/SitePackages/packagename.txt`) and restart the site.
 
 Re-run only this script for new versions of the server.
 

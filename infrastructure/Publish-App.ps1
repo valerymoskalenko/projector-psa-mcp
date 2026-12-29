@@ -135,7 +135,7 @@ if ($LASTEXITCODE -eq 0 -and $aiJson) {
 # Merge full critical settings — portal App Insights applies have wiped Projector__* before.
 $settingsArgs = @(
     "SCM_DO_BUILD_DURING_DEPLOYMENT=false",
-    "WEBSITE_RUN_FROM_PACKAGE=0",
+    "WEBSITE_RUN_FROM_PACKAGE=1",
     "ASPNETCORE_ENVIRONMENT=Production",
     "WEBSITE_HEALTHCHECK_PATH=/health",
     "Projector__AccountCode=$($cfg.AccountCode)",
@@ -170,6 +170,35 @@ if ($aiConn) {
     $settingsArgs += "XDT_MicrosoftApplicationInsights_Mode=disabled"
 }
 
+# The site runs from a package (WEBSITE_RUN_FROM_PACKAGE=1): App Service mounts the zip that packagename.txt names, read-only.
+# The new zip is stored next to the running one, so the old process keeps its own files until the restart. Unpacking over
+# wwwroot replaced the DLLs under the running process and gave its last callers HTTP 500 (BadImageFormatException).
+# Entra token of the signed-in az account, not the publishing password: basic authentication is turned off on the site.
+$scmToken = az account get-access-token --resource https://management.azure.com --query accessToken -o tsv
+if (-not $scmToken) { throw "No Azure access token for the deployment. Run 'az login'." }
+$packages = "https://$WebAppName.scm.azurewebsites.net/api/vfs/data/SitePackages"
+$scmHeaders = @{ Authorization = "Bearer $scmToken"; 'If-Match' = '*' }
+$packageName = "projector-mcp-$(Get-Date -Format 'yyyyMMdd-HHmmss').zip"
+$previousPackage = try { "$(Invoke-RestMethod -Uri "$packages/packagename.txt" -Headers $scmHeaders -TimeoutSec 60)".Trim() } catch { '' }
+Write-Host "Uploading package $packageName (running now: $(if ($previousPackage) { $previousPackage } else { 'files in wwwroot' }))"
+$uploaded = $false
+for ($attempt = 1; $attempt -le 4 -and -not $uploaded; $attempt++) {
+    curl.exe -sS -X PUT "$packages/$packageName" -H "Authorization: Bearer $scmToken" -H "If-Match: *" -H "Content-Type: application/octet-stream" --data-binary "@$deployZip" -f -o NUL -w "HTTP:%{http_code}\n"
+    if ($LASTEXITCODE -eq 0) { $uploaded = $true }
+    elseif ($attempt -lt 4) {
+        Write-Warning "Upload attempt $attempt failed; retrying in 20 s..."
+        Start-Sleep -Seconds 20
+    }
+}
+if (-not $uploaded) { throw "The package could not be uploaded. The site is unchanged." }
+
+# A cut-off upload would leave the site without a server, so compare the size before it is named as the one to run.
+$stored = @(Invoke-RestMethod -Uri "$packages/" -Headers $scmHeaders -TimeoutSec 60)
+$storedSize = ($stored | Where-Object { $_.name -eq $packageName }).size
+$localSize = (Get-Item $deployZip).Length
+if ($storedSize -ne $localSize) { throw "The uploaded package has $storedSize bytes instead of $localSize. The site is unchanged." }
+Invoke-RestMethod -Uri "$packages/packagename.txt" -Method Put -Headers $scmHeaders -Body $packageName -ContentType 'text/plain' -TimeoutSec 60 | Out-Null
+
 az webapp config appsettings set `
     --resource-group $ResourceGroup `
     --name $WebAppName `
@@ -186,23 +215,6 @@ if ($sqlCheck -notmatch 'Managed Identity') {
 Write-Host "Managed Identity principalId: $miPrincipalId (SQL uses AD Managed Identity)"
 
 az webapp config set --resource-group $ResourceGroup --name $WebAppName --startup-file "dotnet Projector.Mcp.Server.dll serve --http" -o none
-
-# Entra token of the signed-in az account, not the publishing password: basic authentication is turned off on the site.
-$scmToken = az account get-access-token --resource https://management.azure.com --query accessToken -o tsv
-if (-not $scmToken) { throw "No Azure access token for the deployment. Run 'az login'." }
-$scm = "https://$WebAppName.scm.azurewebsites.net/api/zipdeploy?isAsync=false"
-Write-Host "Kudu zipdeploy $scm"
-# The settings merge above restarts the site (and Kudu), so the first upload can fail; retry.
-$deployed = $false
-for ($attempt = 1; $attempt -le 4 -and -not $deployed; $attempt++) {
-    curl.exe -sS -X POST $scm -H "Authorization: Bearer $scmToken" -H "Content-Type: application/octet-stream" --data-binary "@$deployZip" -f -w "\nHTTP:%{http_code}\n"
-    if ($LASTEXITCODE -eq 0) { $deployed = $true }
-    elseif ($attempt -lt 4) {
-        Write-Warning "Kudu zipdeploy attempt $attempt failed; retrying in 20 s..."
-        Start-Sleep -Seconds 20
-    }
-}
-if (-not $deployed) { throw "Kudu zipdeploy failed" }
 
 Write-Host "Restarting web app..."
 az webapp restart --resource-group $ResourceGroup --name $WebAppName -o none
@@ -233,8 +245,21 @@ for ($i = 0; $i -lt 30 -and -not $ok; $i++) {
     }
 }
 if (-not $ok) {
-    throw "After 5 minutes $baseUrl/health does not report version $expectedVersion (last: $seen). Inspect logs: az webapp log tail -g $ResourceGroup -n $WebAppName"
+    $back = if ($previousPackage) {
+        "Go back: write '$previousPackage' into $packages/packagename.txt and restart the site."
+    }
+    else {
+        "Go back: az webapp config appsettings set -g $ResourceGroup -n $WebAppName --settings WEBSITE_RUN_FROM_PACKAGE=0 (the previous version is still in wwwroot)."
+    }
+    throw "After 5 minutes $baseUrl/health does not report version $expectedVersion (last: $seen). Inspect logs: az webapp log tail -g $ResourceGroup -n $WebAppName. $back"
 }
+
+# Keep the last five packages (about 30 MB each), always with the running and the previous one.
+$stored | Where-Object { $_.name -like 'projector-mcp-*.zip' -and $_.name -notin $packageName, $previousPackage } |
+    Sort-Object -Property name -Descending | Select-Object -Skip 3 | ForEach-Object {
+        try { Invoke-RestMethod -Uri "$packages/$($_.name)" -Method Delete -Headers $scmHeaders -TimeoutSec 60 | Out-Null; Write-Host "Old package deleted: $($_.name)" }
+        catch { Write-Warning "Old package $($_.name) could not be deleted: $($_.Exception.Message)" }
+    }
 
 Write-Host ""
 Write-Host "Published: $baseUrl"
