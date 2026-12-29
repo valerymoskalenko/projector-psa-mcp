@@ -12,6 +12,7 @@ using Projector.ApiClient;
 using Projector.Application.Auth;
 using Projector.Domain.Auth;
 using Projector.Domain.Exceptions;
+using Projector.Mcp.Server.Hosting;
 
 namespace Projector.Mcp.Server.Auth;
 
@@ -211,7 +212,7 @@ public static class OAuthBrokerEndpoints
                 logger.LogWarning(
                     "Projector callback rejected: projector_authorize_error. corr={Corr} error={Error}",
                     corr,
-                    error);
+                    LogText.Clean(error));
                 return Results.BadRequest($"Projector authorization error: {error}");
             }
 
@@ -381,7 +382,7 @@ public static class OAuthBrokerEndpoints
                     logger.LogWarning(
                         "Token exchange rejected: invalid_grant (code_missing_or_expired). code_len={CodeLen} client_id={ClientId}",
                         code?.Length ?? 0,
-                        string.IsNullOrEmpty(clientId) ? "(none)" : clientId);
+                        string.IsNullOrEmpty(clientId) ? "(none)" : LogText.Clean(clientId));
                     return Results.Json(new { error = "invalid_grant", error_description = "code_missing_or_expired" }, statusCode: 400);
                 }
 
@@ -390,8 +391,8 @@ public static class OAuthBrokerEndpoints
                 {
                     logger.LogWarning(
                         "Token exchange rejected: redirect_uri_mismatch. expected={Expected} actual={Actual}",
-                        pending.ClientRedirectUri,
-                        redirectUri);
+                        LogText.Clean(pending.ClientRedirectUri),
+                        LogText.Clean(redirectUri));
                     return Results.Json(new { error = "invalid_grant", error_description = "redirect_uri_mismatch" }, statusCode: 400);
                 }
 
@@ -401,8 +402,8 @@ public static class OAuthBrokerEndpoints
                 {
                     logger.LogWarning(
                         "Token exchange rejected: client_id_mismatch. expected={Expected} actual={Actual}",
-                        pending.ClientId,
-                        clientId);
+                        LogText.Clean(pending.ClientId),
+                        LogText.Clean(clientId));
                     return Results.Json(new { error = "invalid_grant", error_description = "client_id_mismatch" }, statusCode: 400);
                 }
 
@@ -450,7 +451,7 @@ public static class OAuthBrokerEndpoints
                     "Token exchange succeeded for connection {ConnectionId} (tid={TenantId}, client_id={ClientId}, {Client}).",
                     pending.ConnectionId,
                     pending.TenantId ?? connection.TenantId,
-                    string.IsNullOrEmpty(clientId) ? "(none)" : clientId,
+                    string.IsNullOrEmpty(clientId) ? "(none)" : LogText.Clean(clientId),
                     TokenClient(request));
 
                 return Results.Json(new
@@ -502,7 +503,7 @@ public static class OAuthBrokerEndpoints
                 logger.LogInformation(
                     "Token refresh succeeded for connection {ConnectionId} (client_id={ClientId}, {Client}).",
                     connectionId,
-                    string.IsNullOrEmpty(refreshClientId) ? "(none)" : refreshClientId,
+                    string.IsNullOrEmpty(refreshClientId) ? "(none)" : LogText.Clean(refreshClientId),
                     TokenClient(request));
                 return Results.Json(new
                 {

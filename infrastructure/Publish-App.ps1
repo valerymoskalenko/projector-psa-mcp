@@ -172,15 +172,15 @@ Write-Host "Managed Identity principalId: $miPrincipalId (SQL uses AD Managed Id
 
 az webapp config set --resource-group $ResourceGroup --name $WebAppName --startup-file "dotnet Projector.Mcp.Server.dll serve --http" -o none
 
-$creds = az webapp deployment list-publishing-credentials --resource-group $ResourceGroup --name $WebAppName -o json | ConvertFrom-Json
-$pair = "$($creds.publishingUserName):$($creds.publishingPassword)"
-$b64 = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair))
+# Entra token of the signed-in az account, not the publishing password: basic authentication is turned off on the site.
+$scmToken = az account get-access-token --resource https://management.azure.com --query accessToken -o tsv
+if (-not $scmToken) { throw "No Azure access token for the deployment. Run 'az login'." }
 $scm = "https://$WebAppName.scm.azurewebsites.net/api/zipdeploy?isAsync=false"
 Write-Host "Kudu zipdeploy $scm"
 # The settings merge above restarts the site (and Kudu), so the first upload can fail; retry.
 $deployed = $false
 for ($attempt = 1; $attempt -le 4 -and -not $deployed; $attempt++) {
-    curl.exe -sS -X POST $scm -H "Authorization: Basic $b64" -H "Content-Type: application/octet-stream" --data-binary "@$deployZip" -f -w "\nHTTP:%{http_code}\n"
+    curl.exe -sS -X POST $scm -H "Authorization: Bearer $scmToken" -H "Content-Type: application/octet-stream" --data-binary "@$deployZip" -f -w "\nHTTP:%{http_code}\n"
     if ($LASTEXITCODE -eq 0) { $deployed = $true }
     elseif ($attempt -lt 4) {
         Write-Warning "Kudu zipdeploy attempt $attempt failed; retrying in 20 s..."

@@ -192,6 +192,39 @@ public class ProtocolTests : IClassFixture<ProjectorWebApplicationFactory>
         return JsonDocument.Parse(json).RootElement.Clone();
     }
 
+    [Theory]
+    [InlineData("https://mcp.example.com", true)]
+    [InlineData("http://localhost:5180", false)]
+    public async Task EveryAnswer_CarriesTheSecurityHeaders(string publicBaseUrl, bool hsts)
+    {
+        using var factory = _factory.WithWebHostBuilder(b => b.UseSetting("Projector:PublicBaseUrl", publicBaseUrl));
+        var client = factory.CreateClient();
+        var answers = new[]
+        {
+            await client.GetAsync("/health"),
+            await client.PostAsync("/mcp", new StringContent("{}", Encoding.UTF8, "application/json"))
+        };
+
+        answers[1].StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+        foreach (var answer in answers)
+        {
+            answer.Headers.GetValues("X-Content-Type-Options").Should().Equal("nosniff");
+            answer.Headers.GetValues("X-Frame-Options").Should().Equal("DENY");
+            answer.Headers.GetValues("Content-Security-Policy").Should().Equal("frame-ancestors 'none'");
+            answer.Headers.GetValues("Referrer-Policy").Should().Equal("no-referrer");
+            answer.Headers.Contains("Strict-Transport-Security").Should().Be(hsts);
+        }
+    }
+
+    [Fact]
+    public void LogText_KeepsOneLine_WithoutControlCharacters()
+    {
+        Projector.Mcp.Server.Hosting.LogText.Clean("a\r\nTool call ok\u001b[31m\u2028b").Should().Be("a  Tool call ok [31m b");
+        Projector.Mcp.Server.Hosting.LogText.Clean(null).Should().BeEmpty();
+        Projector.Mcp.Server.Hosting.LogText.Clean(new string('x', 5000)).Should().HaveLength(Projector.Mcp.Server.Hosting.LogText.MaxLength);
+        ToolCallLogFilter.ClientName(null, null, "agent\nfake line").Should().Be("ua:agent fake line");
+    }
+
     [Fact]
     public async Task Health_ReturnsOk_AndTheServerVersion()
     {

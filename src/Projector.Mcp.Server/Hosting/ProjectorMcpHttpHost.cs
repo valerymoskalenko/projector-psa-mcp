@@ -41,6 +41,7 @@ public static class ProjectorMcpHttpHost
             EnvironmentName = environmentName
         });
 
+        builder.WebHost.ConfigureKestrel(kestrel => kestrel.AddServerHeader = false);
         configureWebHost?.Invoke(builder.WebHost);
 
         if (configureWebHost is null
@@ -175,6 +176,23 @@ public static class ProjectorMcpHttpHost
                 await db.Database.EnsureCreatedAsync(cancellationToken);
             }
         }
+
+        var publicHttps = projectorOptions.PublicBaseUrl?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true;
+        app.Use((context, next) =>
+        {
+            var headers = context.Response.Headers;
+            headers.XContentTypeOptions = "nosniff";
+            headers.XFrameOptions = "DENY";
+            headers.ContentSecurityPolicy = "frame-ancestors 'none'";
+            // The OAuth callbacks carry codes in the URL: never send it on to another site.
+            headers["Referrer-Policy"] = "no-referrer";
+            if (publicHttps)
+            {
+                headers.StrictTransportSecurity = "max-age=31536000";
+            }
+
+            return next(context);
+        });
 
         app.Use(async (context, next) =>
         {

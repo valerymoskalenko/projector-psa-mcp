@@ -185,6 +185,23 @@ resource webApp 'Microsoft.Web/sites@2023-12-01' = {
   }
 }
 
+// No publishing passwords: Publish-App.ps1 deploys with the Entra token of the signed-in az account.
+resource scmBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: webApp
+  name: 'scm'
+  properties: {
+    allow: false
+  }
+}
+
+resource ftpBasicAuth 'Microsoft.Web/sites/basicPublishingCredentialsPolicies@2023-12-01' = {
+  parent: webApp
+  name: 'ftp'
+  properties: {
+    allow: false
+  }
+}
+
 /*
   APP SETTINGS ARE NOT SET IN BICEP.
 

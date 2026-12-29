@@ -10,6 +10,7 @@ using Microsoft.Extensions.Logging;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Projector.ApiClient.Xml;
+using Projector.Mcp.Server.Hosting;
 
 namespace Projector.Mcp.Server.Tools;
 
@@ -225,13 +226,13 @@ internal static class ToolCallLogFilter
         var http = context.Services?.GetService<IHttpContextAccessor>()?.HttpContext;
 
         return new CallInfo(
-            Tool: tool,
-            RequestedTool: string.Equals(tool, requested, StringComparison.Ordinal) ? null : requested,
+            Tool: LogText.Clean(tool),
+            RequestedTool: string.Equals(tool, requested, StringComparison.Ordinal) ? null : LogText.Clean(requested),
             Client: ClientName(client?.Name, client?.Version, http?.Request.Headers.UserAgent.FirstOrDefault()),
             ServerVersion: context.Server.ServerOptions.ServerInfo?.Version,
             UserId: user?.FindFirstValue("oid") ?? user?.FindFirstValue(ObjectIdClaimType),
             ConnectionId: user?.FindFirstValue("connection_id"),
-            SessionId: SessionOrConversationId(http?.Request.Headers),
+            SessionId: SessionOrConversationId(http?.Request.Headers) is { } session ? LogText.Clean(session) : null,
             HeaderNames: http is null ? null : HeaderNames(http.Request.Headers));
     }
 
@@ -246,7 +247,7 @@ internal static class ToolCallLogFilter
     {
         if (!string.IsNullOrWhiteSpace(name))
         {
-            return $"{name} {version}".Trim();
+            return LogText.Clean($"{name} {version}".Trim());
         }
 
         if (string.IsNullOrWhiteSpace(userAgent))
@@ -255,7 +256,7 @@ internal static class ToolCallLogFilter
         }
 
         var ua = userAgent.Trim();
-        return "ua:" + (ua.Length <= 80 ? ua : ua[..80]);
+        return "ua:" + LogText.Clean(ua.Length <= 80 ? ua : ua[..80]);
     }
 
     /// <summary>
@@ -375,8 +376,8 @@ internal static class ToolCallLogFilter
             output?.Total,
             output?.HasMore,
             output?.Partial,
-            arguments.Names,
-            arguments.Values,
+            LogText.Clean(arguments.Names),
+            LogText.Clean(arguments.Values),
             arguments.StartDate,
             arguments.EndDate,
             arguments.DateSpanDays,
