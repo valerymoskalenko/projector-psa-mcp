@@ -178,7 +178,9 @@ resource webApp 'Microsoft.Web/sites@2023-12-01' = {
     siteConfig: {
       linuxFxVersion: 'DOTNETCORE|10.0'
       alwaysOn: true
-      minTlsVersion: '1.2'
+      // Every caller must support TLS 1.3. Go back to 1.2 if one of your clients cannot.
+      minTlsVersion: '1.3'
+      scmMinTlsVersion: '1.3'
       ftpsState: 'Disabled'
       healthCheckPath: '/health'
     }
